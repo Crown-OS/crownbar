@@ -21,6 +21,7 @@ use kurbo::{Rect, Vec2};
 use crate::{
     frames::animate, icons::ICON_BOX, state::Bar, theme::PILL_PAD_X, util::signal::set_if_changed,
 };
+use crownbar_integrations::notifications::NotificationsCommand;
 use crownbar_widgets::{AfterAction, PopupAction, bit};
 use motion::{Opening, PanelMotion};
 
@@ -58,6 +59,12 @@ fn open(cx: &mut Cx, bar: Bar, idx: usize, pill: Rect) {
         closed(cx, bar, previous);
     }
     bar.state.update(cx, |state| {
+        if state.center_open {
+            state
+                .services
+                .notifications
+                .send(NotificationsCommand::CloseCenter);
+        }
         if let Some(widget) = state.widgets.widget_mut(idx) {
             widget.popup_opened(&state.services);
         }
@@ -114,6 +121,19 @@ pub fn close(cx: &mut Cx, bar: Bar) {
     bar.popup.owner.set(cx, None);
     bar.popup.motion.update(cx, |motion| motion.close());
     animate(cx, bar, 0);
+}
+
+/// Put the panel away when the notification center comes out, which would
+/// otherwise cover it.
+pub fn center_changed(cx: &mut Cx, bar: Bar) {
+    let opened = bar.state.update(cx, |state| {
+        let open = state.services.notifications.read().center_open;
+        let was_open = std::mem::replace(&mut state.center_open, open);
+        open && !was_open
+    });
+    if opened {
+        close(cx, bar);
+    }
 }
 
 /// Take the panel down at once, skipping its exit: the widgets it belonged

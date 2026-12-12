@@ -26,6 +26,8 @@ pub struct BarState {
     pub services: Arc<Services>,
     /// The name of the output this bar is on.
     pub output: Option<Arc<str>>,
+    /// Whether the notification center was open at the last service snapshot.
+    pub center_open: bool,
 }
 
 /// Where each mounted pill is, so a panel can open out of it without a
