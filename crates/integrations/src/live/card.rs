@@ -76,7 +76,7 @@ impl Held {
             || (self.finished.is_none() && self.card.pid.is_some_and(|pid| !proc::alive(pid)))
     }
 
-    fn activity(&self, feed: &Feed<CardInput>, now: Instant) -> Activity {
+    fn activity(&self, feed: &Feed<CardInput>) -> Activity {
         let card = &self.card;
         let base = Activity::new(
             feed.key(self.key.clone()),
@@ -91,8 +91,10 @@ impl Held {
             Some(detail) => base.detail("Detail", detail.as_str()),
             None => base,
         };
-        let elapsed = match self.caption {
-            Caption::Since(start) => Caption::Frozen(now.saturating_duration_since(start)),
+        let elapsed = match (&self.caption, self.finished) {
+            (Caption::Since(start), Some((_, end))) => {
+                Caption::Frozen(end.saturating_duration_since(*start))
+            }
             _ => Caption::None,
         };
         match self.finished {
@@ -159,7 +161,7 @@ impl CardSource {
             !done
         });
         for held in self.cards.iter().filter(|held| held.revealed(now)) {
-            feed.show(held.activity(feed, now));
+            feed.show(held.activity(feed));
         }
     }
 
@@ -250,5 +252,22 @@ mod tests {
         assert_eq!(source.end("run-1", Outcome::Failed(2), now), None);
         assert!(!source.cards[0].done(now));
         assert!(source.cards[0].done(now + LINGER));
+    }
+
+    #[test]
+    fn completed_jobs_keep_their_elapsed_time() {
+        let start = Instant::now();
+        let feed = Feed::detached(Origin::Card);
+        for outcome in [Outcome::Done, Outcome::Failed(1)] {
+            let mut source = CardSource::default();
+            source.post(card("job", 0), start);
+            source.cards[0].caption = Caption::Since(start);
+            let elapsed = Duration::from_secs(3);
+            source.end("job", outcome, start + elapsed);
+            assert_eq!(
+                source.cards[0].activity(&feed).caption,
+                Caption::Frozen(elapsed)
+            );
+        }
     }
 }
