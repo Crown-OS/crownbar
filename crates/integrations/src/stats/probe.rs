@@ -96,10 +96,14 @@ pub fn cpu_clock_mhz(files: &[PathBuf]) -> Option<f32> {
     (count > 0).then(|| total as f32 / count as f32 / 1000.0)
 }
 
-/// Total and available memory, in bytes.
+/// Used and total memory, in bytes.
 pub fn memory() -> Option<(u64, u64)> {
     let mut buffer = [0; MEMINFO_HEAD];
     let meminfo = read_head(Path::new("/proc/meminfo"), &mut buffer)?;
+    parse_memory(meminfo)
+}
+
+fn parse_memory(meminfo: &str) -> Option<(u64, u64)> {
     let mut total = None;
     let mut available = None;
     for line in meminfo.lines() {
@@ -116,7 +120,8 @@ pub fn memory() -> Option<(u64, u64)> {
             break;
         }
     }
-    Some((total? * 1024, available? * 1024))
+    let total = total?;
+    Some((total.saturating_sub(available?) * 1024, total * 1024))
 }
 
 /// The render node's own counters, which hwmon does not carry.
@@ -217,5 +222,14 @@ mod tests {
             ticks.and_then(|now| now.since(CpuTicks::default())),
             Some(0.5)
         );
+    }
+
+    #[test]
+    fn memory_reports_used_and_total_bytes() {
+        assert_eq!(
+            parse_memory("MemTotal: 10 kB\nMemAvailable: 4 kB"),
+            Some((6144, 10240))
+        );
+        assert_eq!(parse_memory("MemTotal: 10 kB"), None);
     }
 }
