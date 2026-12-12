@@ -1,12 +1,6 @@
 //! What the machine is doing to itself: temperatures, clocks, load, memory.
 //!
-//! Every reading is a small file under `/proc` or `/sys`, so there is no
-//! daemon to talk to and nothing to subscribe to — the service polls. It polls
-//! slowly while nobody is looking and quickly while the panel is open, because
-//! a temperature nobody is reading is worth no syscalls at all.
-//!
-//! Where the readings live is worked out once, at startup: hwmon numbering is
-//! stable for the life of a boot.
+//! Discover sensors when the first panel opens. Suspend polling when it closes.
 
 mod hwmon;
 mod probe;
@@ -20,10 +14,6 @@ use crate::{
     status::{Availability, Interest},
 };
 
-/// Slow enough to be free, often enough that the pill is never obviously
-/// wrong. Load is a rate over this interval, so it is also the window the
-/// percentage describes.
-const IDLE_POLL: Duration = Duration::from_secs(3);
 /// While the panel is open, where the numbers are being watched.
 const PANEL_POLL: Duration = Duration::from_secs(1);
 
@@ -71,6 +61,9 @@ pub async fn run(backend: Backend<StatsState, StatsCommand>) {
         mut commands,
     } = backend;
 
+    if !wait_for_panel(&mut commands).await {
+        return;
+    }
     let Ok(hardware) = task::spawn_blocking(Hardware::discover).await else {
         return;
     };
@@ -84,7 +77,6 @@ pub async fn run(backend: Backend<StatsState, StatsCommand>) {
         return;
     }
 
-    let mut interest = Interest::Idle;
     let mut previous = None;
 
     loop {
@@ -99,18 +91,29 @@ pub async fn run(backend: Backend<StatsState, StatsCommand>) {
         };
         apply(&publish, &hardware, sample, &mut previous);
 
-        let interval = match interest {
-            Interest::Panel => PANEL_POLL,
-            Interest::Idle => IDLE_POLL,
-        };
         tokio::select! {
             command = commands.recv() => match command {
-                Some(StatsCommand::Interest(next)) => interest = next,
+                Some(StatsCommand::Interest(Interest::Idle)) => {
+                    if !wait_for_panel(&mut commands).await {
+                        return;
+                    }
+                    previous = None;
+                }
+                Some(StatsCommand::Interest(Interest::Panel)) => {}
                 None => return,
             },
-            _ = time::sleep(interval) => {}
+            _ = time::sleep(PANEL_POLL) => {}
         }
     }
+}
+
+async fn wait_for_panel(commands: &mut crate::bus::Commands<StatsCommand>) -> bool {
+    while let Some(StatsCommand::Interest(interest)) = commands.recv().await {
+        if interest == Interest::Panel {
+            return true;
+        }
+    }
+    false
 }
 
 /// Where this machine's readings live. Resolved once.
@@ -192,7 +195,7 @@ fn apply(
                 // Load barely moves between two ticks of an idle machine, and
                 // a pill that rewrote itself for a tenth of a percent would
                 // repaint the bar three times a second for nothing.
-                load: load.or(state.cpu.load).map(round_load),
+                load: load.map(round_load),
             },
             gpu: Unit {
                 celsius: sample.gpu_celsius,
@@ -213,4 +216,20 @@ fn apply(
 /// noise does not count as a change.
 fn round_load(load: f32) -> f32 {
     (load * 100.0).round() / 100.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn idle_requests_do_not_start_sensor_discovery() {
+        let (backend, channel) =
+            crate::bus::connect(StatsState::default(), &crate::Wake::default());
+        let state = channel.tap().state;
+        channel.send(StatsCommand::Interest(Interest::Idle));
+        drop(channel);
+        run(backend).await;
+        assert_eq!(state.borrow().availability, Availability::Starting);
+    }
 }
