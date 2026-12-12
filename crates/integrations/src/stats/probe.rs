@@ -31,10 +31,15 @@ impl CpuTicks {
     pub fn read() -> Option<Self> {
         let mut buffer = [0; STAT_HEAD];
         let stat = read_head(Path::new("/proc/stat"), &mut buffer)?;
-        let line = stat.lines().next()?.strip_prefix("cpu ")?;
+        Self::parse(stat.lines().next()?)
+    }
+
+    fn parse(line: &str) -> Option<Self> {
+        let line = line.strip_prefix("cpu ")?;
         // user nice system idle iowait irq softirq steal …
         let (total, idle) = line
             .split_whitespace()
+            .take(8)
             .filter_map(|field| field.parse::<u64>().ok())
             .enumerate()
             .fold((0, 0), |(total, idle), (column, ticks)| {
@@ -199,4 +204,18 @@ pub fn cpu_model() -> Option<String> {
 
 fn exists(path: PathBuf) -> Option<PathBuf> {
     path.is_file().then_some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guest_time_is_already_in_user_and_nice() {
+        let ticks = CpuTicks::parse("cpu 40 10 0 50 0 0 0 0 40 10");
+        assert_eq!(
+            ticks.and_then(|now| now.since(CpuTicks::default())),
+            Some(0.5)
+        );
+    }
 }
