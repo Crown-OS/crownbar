@@ -15,11 +15,14 @@ use crate::{
 };
 use crownbar_integrations::{
     Services,
+    live::Origin,
     screencast::{Cast, ScreencastCommand, ScreencastState, SourceKind},
 };
 
 pub struct ScreencastWidget {
     screencast: Arc<ScreencastState>,
+    fallback: bool,
+    covered: bool,
     flash: Spring,
     targets: Vec<Option<Target>>,
 }
@@ -35,9 +38,18 @@ enum Target {
 }
 
 impl ScreencastWidget {
+    pub fn fallback() -> Self {
+        Self {
+            fallback: true,
+            ..Self::new()
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             screencast: Arc::default(),
+            fallback: false,
+            covered: false,
             flash: Spring::new(0.0),
             targets: Vec::new(),
         }
@@ -58,7 +70,7 @@ impl BarWidget for ScreencastWidget {
     }
 
     fn visible(&self) -> bool {
-        !self.screencast.casts.is_empty()
+        !self.covered && !self.screencast.casts.is_empty()
     }
 
     fn icon(&self) -> Icon {
@@ -69,6 +81,15 @@ impl BarWidget for ScreencastWidget {
 
     fn sync(&mut self, services: &Services) -> bool {
         let screencast = services.screencast.read();
+        if self.fallback && !screencast.casts.is_empty() {
+            let live = services.live.read();
+            self.covered = screencast.casts.iter().all(|cast| {
+                live.board.chips.iter().flatten().any(|chip| {
+                    chip.key.origin == Origin::Screencast
+                        && chip.key.id.parse::<u64>() == Ok(cast.id)
+                })
+            });
+        }
         if Arc::ptr_eq(&screencast, &self.screencast) {
             return false;
         }
@@ -240,5 +261,54 @@ mod tests {
             spec.rows.last(),
             Some(Row::Action { label, .. }) if label == "Stop Sharing"
         ));
+    }
+
+    #[test]
+    fn crowded_chips_keep_the_sharing_indicator() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{Arrangement, WidgetRegistry};
+        use crownbar_config::BarSettings;
+        use crownbar_integrations::{
+            Snapshots,
+            live::{Activity, ActivityKey, Glyph, MAX_CHIPS, Urgency},
+        };
+
+        let mut registry =
+            WidgetRegistry::arranged(&Arrangement::from(&BarSettings::default()), None);
+        let mut sharing = state();
+        let mut second = sharing.casts[0].clone();
+        second.id = 5;
+        sharing.casts.push(second);
+        let mut visible = |snapshots| -> Result<bool, Box<dyn std::error::Error>> {
+            let services = Services::still(snapshots)?;
+            registry.sync(&services);
+            Ok(registry
+                .placed()
+                .any(|(_, widget)| widget.id() == "screencast" && widget.visible()))
+        };
+        let mut board = crownbar_integrations::live::Board::default();
+        for index in 0..MAX_CHIPS + 2 {
+            let origin = if index < MAX_CHIPS {
+                Origin::Timer
+            } else {
+                Origin::Screencast
+            };
+            let key = ActivityKey {
+                origin,
+                id: index.to_string().into(),
+            };
+            board.show(Activity::new(key, Glyph::Alert, "Alert").urgency(Urgency::Attention));
+        }
+        for expected in [true, true, false] {
+            board.seat();
+            let mut snapshots = Snapshots {
+                screencast: sharing.clone(),
+                ..Default::default()
+            };
+            snapshots.live.board = board.clone();
+            assert_eq!(visible(snapshots)?, expected);
+            board.retire(&board.activities[0].key.clone());
+        }
+        assert!(!visible(Snapshots::default())?);
+        Ok(())
     }
 }
