@@ -26,11 +26,11 @@ impl Board {
     /// Returns whether that changed anything: a source re-stating what it
     /// already showed costs the bar no wake.
     pub fn show(&mut self, mut activity: Activity) -> bool {
-        let held_island = self
+        let existing = self
             .activities
-            .iter()
-            .find(|held| held.key == activity.key)
-            .and_then(|held| held.island.clone());
+            .iter_mut()
+            .find(|held| held.key == activity.key);
+        let held_island = existing.as_ref().and_then(|held| held.island.clone());
         let island = activity
             .island
             .take()
@@ -39,11 +39,7 @@ impl Board {
             Some(held) if held == island => held,
             _ => island,
         });
-        match self
-            .activities
-            .iter_mut()
-            .find(|held| held.key == activity.key)
-        {
+        match existing {
             Some(held) if **held == activity => false,
             Some(held) => {
                 *held = Arc::new(activity);
