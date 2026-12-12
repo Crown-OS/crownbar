@@ -33,6 +33,7 @@ pub struct NotificationsState {
 #[derive(Clone, Copy, Debug)]
 pub enum NotificationsCommand {
     ToggleCenter,
+    CloseCenter,
     SetDoNotDisturb(bool),
     DismissAll,
 }
@@ -129,6 +130,14 @@ async fn send(
             client
                 .notify::<protocol::toggle_notification_center>(
                     &protocol::toggle_notification_center {},
+                    Vec::new(),
+                )
+                .await
+        }
+        NotificationsCommand::CloseCenter => {
+            client
+                .notify::<protocol::close_notification_center>(
+                    &protocol::close_notification_center {},
                     Vec::new(),
                 )
                 .await
