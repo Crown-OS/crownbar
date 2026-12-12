@@ -107,6 +107,10 @@ impl BarWidget for ScreencastWidget {
         self.flash.set_target(0.0) || started
     }
 
+    fn has_popup(&self) -> bool {
+        self.visible()
+    }
+
     fn popup(&mut self, _services: &Services) -> Option<PopupSpec> {
         let (spec, targets) = panel(&self.screencast)?;
         self.targets = targets;

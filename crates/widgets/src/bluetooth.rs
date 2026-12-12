@@ -71,6 +71,10 @@ impl BarWidget for BluetoothWidget {
             .set_target(if self.bluetooth.radio.on() { 1.0 } else { 0.0 })
     }
 
+    fn has_popup(&self) -> bool {
+        true
+    }
+
     fn popup(&mut self, _services: &Services) -> Option<PopupSpec> {
         let state = self.bluetooth.for_panel();
         let mut panel = PanelBuilder::new();

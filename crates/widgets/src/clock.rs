@@ -64,6 +64,10 @@ impl BarWidget for ClockWidget {
         &self.label
     }
 
+    fn has_popup(&self) -> bool {
+        true
+    }
+
     fn popup(&mut self, _services: &Services) -> Option<PopupSpec> {
         let now = Local::now();
         let mut panel = PanelBuilder::new();

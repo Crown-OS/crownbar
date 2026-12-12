@@ -175,6 +175,10 @@ impl BarWidget for BatteryWidget {
         self.retarget()
     }
 
+    fn has_popup(&self) -> bool {
+        self.charge.charge.is_some()
+    }
+
     fn popup(&mut self, _services: &Services) -> Option<PopupSpec> {
         self.panel()
     }

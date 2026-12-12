@@ -110,6 +110,10 @@ impl BarWidget for WeatherWidget {
         dirty
     }
 
+    fn has_popup(&self) -> bool {
+        self.weather.current.is_some()
+    }
+
     fn popup(&mut self, _services: &Services) -> Option<PopupSpec> {
         let state = self.weather.for_panel();
         let current = state.current?;

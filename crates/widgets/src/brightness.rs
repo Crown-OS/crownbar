@@ -80,8 +80,12 @@ impl BarWidget for BrightnessWidget {
         self.level.set_target(level)
     }
 
+    fn has_popup(&self) -> bool {
+        !self.brightness.displays.is_empty()
+    }
+
     fn popup(&mut self, _services: &Services) -> Option<PopupSpec> {
-        if self.brightness.displays.is_empty() {
+        if !self.has_popup() {
             return None;
         }
         let state = self.brightness.clone();

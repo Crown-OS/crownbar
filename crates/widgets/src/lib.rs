@@ -266,6 +266,11 @@ pub trait BarWidget {
         None
     }
 
+    /// Return true if a click can open this widget's panel.
+    fn has_popup(&self) -> bool {
+        false
+    }
+
     /// Panel to show when the pill is clicked.
     ///
     /// `None` — the default — means the widget has no popup and a click goes
@@ -436,11 +441,8 @@ impl WidgetRegistry {
         self.widget(idx).is_none_or(BarWidget::panel_stale)
     }
 
-    /// Whether clicking the widget at `idx` opens a panel rather than acting
-    /// on the widget directly. Answered by building the panel and dropping it,
-    /// which keeps [`BarWidget::popup`] the single source of truth.
-    pub fn has_popup(&mut self, idx: usize, services: &Services) -> bool {
-        self.popup(idx, services).is_some()
+    pub fn has_popup(&self, idx: usize) -> bool {
+        self.widget(idx).is_some_and(BarWidget::has_popup)
     }
 }
 
@@ -453,4 +455,27 @@ fn mask(changed: impl Iterator<Item = bool>) -> WidgetMask {
         .enumerate()
         .filter(|(_, changed)| *changed)
         .fold(0, |mask, (index, _)| mask | bit(index))
+}
+
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+    use crownbar_config::BarSettings;
+    use crownbar_integrations::Snapshots;
+
+    #[test]
+    fn panel_availability_matches_the_default_widgets() -> Result<(), Box<dyn std::error::Error>> {
+        let services = Services::still(Snapshots::default())?;
+        let mut registry =
+            WidgetRegistry::arranged(&Arrangement::from(&BarSettings::default()), None);
+        registry.sync(&services);
+        for index in 0..registry.len() {
+            assert_eq!(
+                registry.has_popup(index),
+                registry.popup(index, &services).is_some(),
+                "widget {index}"
+            );
+        }
+        Ok(())
+    }
 }

@@ -65,6 +65,10 @@ impl BarWidget for CaffeineWidget {
             .set_target(if self.caffeine.active { 1.0 } else { 0.0 })
     }
 
+    fn has_popup(&self) -> bool {
+        true
+    }
+
     fn popup(&mut self, _services: &Services) -> Option<PopupSpec> {
         let state = self.caffeine.clone();
         let mut panel = PanelBuilder::new();

@@ -115,6 +115,10 @@ impl BarWidget for AssistantWidget {
         false
     }
 
+    fn has_popup(&self) -> bool {
+        true
+    }
+
     fn popup(&mut self, _services: &Services) -> Option<PopupSpec> {
         let snapshot = Arc::clone(&self.snapshot);
         let mut panel = PanelBuilder::new();
