@@ -140,6 +140,8 @@ impl Board {
                 && arrival.urgency > urgency
             {
                 self.chips[index] = Some(arrival);
+            } else {
+                break;
             }
         }
     }
