@@ -10,11 +10,10 @@
 //! Commands issued while it is down are dropped rather than queued: a toggle
 //! the user asked for a minute ago is not one they still want.
 
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc, time::Instant};
 
 use crownos_ipc::adapter::tokio::AsyncClient;
 use crownotify::proto::{CenterVisibility, DoNotDisturbChanged, protocol};
-use tokio::time::Instant;
 
 use crate::{
     bus::{Backend, Commands, Publisher},
@@ -25,23 +24,105 @@ use crate::{
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NotificationsState {
     pub availability: Availability,
+    /// Changes even if the UI misses the offline snapshot between connections.
+    pub connection: u64,
     /// Whether the notification centre is on screen.
     pub center_open: bool,
-    /// How many times the centre has opened. A reader that misses a close and
-    /// a reopen between two snapshots still sees this change.
-    pub center_openings: u64,
+    /// Time of the bell click, or receipt time for an external opening.
+    /// A close and reopen between two watch snapshots still changes this.
+    pub opened_at: Option<Instant>,
     pub do_not_disturb: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub enum NotificationsCommand {
-    ToggleCenter,
+    ToggleCenter(Instant),
     CloseCenter,
     SetDoNotDisturb(bool),
     DismissAll,
 }
 
 pub type Channel = crate::bus::Channel<NotificationsState, NotificationsCommand>;
+
+/// Per-panel state for reconciling the bar with crownotify.
+pub struct Panel {
+    opened: Instant,
+    connection: Option<u64>,
+}
+
+impl Panel {
+    pub fn open(channel: &Channel) -> Self {
+        let mut panel = Self {
+            opened: Instant::now(),
+            connection: None,
+        };
+        panel.close_center_once(channel, &channel.read());
+        panel
+    }
+
+    /// Subscriptions don't replay visibility. Close once per connection even
+    /// if the cached state is closed, unless a newer opening wins.
+    pub fn should_close(&mut self, channel: &Channel) -> bool {
+        let state = channel.read();
+        if state.covers_panel(self.opened) {
+            return true;
+        }
+        self.close_center_once(channel, &state);
+        false
+    }
+
+    fn close_center_once(&mut self, channel: &Channel, state: &NotificationsState) {
+        if state.availability.usable() && self.connection != Some(state.connection) {
+            channel.send(NotificationsCommand::CloseCenter);
+            self.connection = Some(state.connection);
+        }
+    }
+}
+
+impl NotificationsState {
+    fn covers_panel(&self, panel_opened: Instant) -> bool {
+        self.center_open && self.opened_at.is_some_and(|opened| opened > panel_opened)
+    }
+}
+
+// A toggle always produces a visibility transition. A close only does so
+// when the center is open. Match those transitions in socket order so a late
+// bell event retains the time of the click that requested it. None is a close.
+#[derive(Default)]
+struct Pending(VecDeque<Option<Instant>>);
+
+impl Pending {
+    fn sent(&mut self, command: NotificationsCommand, open: bool) {
+        let expected_open = self.0.back().map_or(open, Option::is_some);
+        match command {
+            NotificationsCommand::ToggleCenter(at) => {
+                self.0.push_back((!expected_open).then_some(at));
+            }
+            NotificationsCommand::CloseCenter if expected_open => self.0.push_back(None),
+            _ => {}
+        }
+    }
+
+    fn visibility(&mut self, state: &mut NotificationsState, open: bool) -> bool {
+        if state.center_open && open {
+            return false;
+        }
+        // Another client may have changed visibility, including before we
+        // subscribed. Drop predictions that disagree with the daemon.
+        if self.0.front().is_some_and(|next| next.is_some() != open) {
+            self.0.clear();
+        }
+        let requested = self.0.pop_front().flatten();
+        if state.center_open == open {
+            return false;
+        }
+        state.center_open = open;
+        if open {
+            state.opened_at = Some(requested.unwrap_or_else(Instant::now));
+        }
+        true
+    }
+}
 
 pub async fn run(backend: Backend<NotificationsState, NotificationsCommand>) {
     let Backend {
@@ -51,7 +132,7 @@ pub async fn run(backend: Backend<NotificationsState, NotificationsCommand>) {
 
     let mut backoff = Backoff::default();
     loop {
-        let started = Instant::now();
+        let started = tokio::time::Instant::now();
         if let Some(client) = connect().await
             && !session(&publish, &mut commands, client).await
         {
@@ -81,16 +162,20 @@ async fn session(
     mut client: AsyncClient,
 ) -> bool {
     publish.edit(|state| {
-        let changed = state.availability != Availability::Ready;
+        state.connection = state.connection.wrapping_add(1);
         state.availability = Availability::Ready;
-        changed
+        true
     });
 
+    let mut pending = Pending::default();
     loop {
         tokio::select! {
             command = commands.recv() => match command {
-                Some(command) => if send(&mut client, command).await.is_err() {
-                    return true;
+                Some(command) => {
+                    if send(&mut client, command).await.is_err() {
+                        return true;
+                    }
+                    pending.sent(command, publish.read().center_open);
                 },
                 None => return false,
             },
@@ -100,23 +185,16 @@ async fn session(
                 if pumped.is_err() {
                     return true;
                 }
-                drain(publish, &mut client);
+                drain(publish, &mut client, &mut pending);
             }
         }
     }
 }
 
-fn drain(publish: &Publisher<NotificationsState>, client: &mut AsyncClient) {
+fn drain(publish: &Publisher<NotificationsState>, client: &mut AsyncClient, pending: &mut Pending) {
     let inbox = client.client_mut();
     while let Some(event) = inbox.next_event::<CenterVisibility>() {
-        publish.edit(|state| {
-            let changed = state.center_open != event.open;
-            if changed && event.open {
-                state.center_openings += 1;
-            }
-            state.center_open = event.open;
-            changed
-        });
+        publish.edit(|state| pending.visibility(state, event.open));
     }
     while let Some(event) = inbox.next_event::<DoNotDisturbChanged>() {
         publish.edit(|state| {
@@ -132,7 +210,7 @@ async fn send(
     command: NotificationsCommand,
 ) -> Result<(), crownos_ipc::Error> {
     match command {
-        NotificationsCommand::ToggleCenter => {
+        NotificationsCommand::ToggleCenter(_) => {
             client
                 .notify::<protocol::toggle_notification_center>(
                     &protocol::toggle_notification_center {},
@@ -175,4 +253,97 @@ fn offline(publish: &Publisher<NotificationsState>) {
         state.do_not_disturb = false;
         changed
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bus::{self, Wake};
+    use std::time::Duration;
+
+    #[test]
+    fn panel_closes_center_even_without_an_initial_visibility_event() {
+        for center_open in [false, true] {
+            let state = NotificationsState {
+                availability: Availability::Ready,
+                center_open,
+                ..Default::default()
+            };
+            let (mut backend, channel) = bus::connect(state, &Wake::default());
+            let mut panel = Panel::open(&channel);
+            assert!(matches!(
+                backend.commands.try_recv(),
+                Ok(NotificationsCommand::CloseCenter)
+            ));
+            assert!(!panel.should_close(&channel));
+            assert!(backend.commands.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn active_panel_closes_the_center_on_each_new_connection() {
+        let (mut backend, channel) = bus::connect(NotificationsState::default(), &Wake::default());
+        let mut panel = Panel::open(&channel);
+        assert!(backend.commands.try_recv().is_err());
+        for connection in 1..=2 {
+            backend.publish.edit(|state| {
+                state.availability = Availability::Ready;
+                state.connection = connection;
+                true
+            });
+            assert!(!panel.should_close(&channel));
+            assert!(matches!(
+                backend.commands.try_recv(),
+                Ok(NotificationsCommand::CloseCenter)
+            ));
+            assert!(!panel.should_close(&channel));
+            assert!(backend.commands.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn delayed_toggle_does_not_dismiss_a_newer_panel() {
+        let mut pending = Pending::default();
+        let mut state = NotificationsState::default();
+        let panel = Instant::now();
+        let before = panel - Duration::from_millis(1);
+        pending.sent(NotificationsCommand::ToggleCenter(before), false);
+        pending.sent(NotificationsCommand::CloseCenter, false);
+        assert!(pending.visibility(&mut state, true));
+        assert!(!state.covers_panel(panel));
+        assert!(pending.visibility(&mut state, false));
+        assert!(!state.covers_panel(panel));
+    }
+
+    #[test]
+    fn later_bell_click_wins_even_if_all_events_arrive_together() {
+        let mut pending = Pending::default();
+        let mut state = NotificationsState::default();
+        let panel = Instant::now();
+        let step = Duration::from_millis(1);
+        pending.sent(NotificationsCommand::ToggleCenter(panel - step), false);
+        pending.sent(NotificationsCommand::CloseCenter, false);
+        pending.sent(NotificationsCommand::ToggleCenter(panel + step), false);
+        for open in [true, false, true] {
+            pending.visibility(&mut state, open);
+        }
+        assert!(state.covers_panel(panel));
+    }
+
+    #[test]
+    fn only_a_new_external_opening_dismisses_the_panel() {
+        let mut pending = Pending::default();
+        let mut state = NotificationsState::default();
+        let panel = Instant::now() - Duration::from_millis(1);
+        assert!(pending.visibility(&mut state, true));
+        assert!(state.covers_panel(panel));
+        // Simulate an opening that predates the next panel.
+        let second_panel = Instant::now() - Duration::from_millis(1);
+        state.opened_at = Some(second_panel - Duration::from_millis(1));
+        assert!(!pending.visibility(&mut state, true));
+        assert!(!state.covers_panel(second_panel));
+        pending.visibility(&mut state, false);
+        pending.visibility(&mut state, true);
+        assert!(state.covers_panel(second_panel));
+    }
 }

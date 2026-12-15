@@ -79,7 +79,7 @@ pub fn root(
             arrangement,
             services,
             output,
-            center_openings: 0,
+            panel: None,
         };
         let bar = Bar::new(cx, state, palette, config);
         sync::start(cx, bar, woken);
