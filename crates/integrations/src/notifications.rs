@@ -52,11 +52,18 @@ pub struct Panel {
 
 impl Panel {
     pub fn open(channel: &Channel) -> Self {
+        Self::open_at(channel, Instant::now())
+    }
+
+    fn open_at(channel: &Channel, clicked: Instant) -> Self {
+        let state = channel.read();
+        // The first snapshot may already include an opening published
+        // after the click. This panel is about to close that opening.
         let mut panel = Self {
-            opened: Instant::now(),
+            opened: clicked.max(state.opened_at.unwrap_or(clicked)),
             connection: None,
         };
-        panel.close_center_once(channel, &channel.read());
+        panel.close_center_once(channel, &state);
         panel
     }
 
@@ -85,32 +92,31 @@ impl NotificationsState {
     }
 }
 
-// A toggle always produces a visibility transition. A close only does so
-// when the center is open. Match those transitions in socket order so a late
-// bell event retains the time of the click that requested it. None is a close.
+// Keep commands in socket order. A toggle (Some) always changes visibility.
+// A close (None) may be silent, but even a seemingly redundant close can
+// produce an event if the center was already open when we subscribed.
 #[derive(Default)]
 struct Pending(VecDeque<Option<Instant>>);
 
 impl Pending {
-    fn sent(&mut self, command: NotificationsCommand, open: bool) {
-        let expected_open = self.0.back().map_or(open, Option::is_some);
+    fn sent(&mut self, command: NotificationsCommand) {
         match command {
-            NotificationsCommand::ToggleCenter(at) => {
-                self.0.push_back((!expected_open).then_some(at));
+            NotificationsCommand::ToggleCenter(at) => self.0.push_back(Some(at)),
+            NotificationsCommand::CloseCenter if self.0.back() != Some(&None) => {
+                self.0.push_back(None);
             }
-            NotificationsCommand::CloseCenter if expected_open => self.0.push_back(None),
             _ => {}
         }
     }
 
     fn visibility(&mut self, state: &mut NotificationsState, open: bool) -> bool {
-        if state.center_open && open {
+        if open && state.center_open {
             return false;
         }
-        // Another client may have changed visibility, including before we
-        // subscribed. Drop predictions that disagree with the daemon.
-        if self.0.front().is_some_and(|next| next.is_some() != open) {
-            self.0.clear();
+        // An opening cannot be the response to a close. Skip that silent
+        // close, preserving the timestamp of the toggle immediately after it.
+        if open && self.0.front() == Some(&None) {
+            self.0.pop_front();
         }
         let requested = self.0.pop_front().flatten();
         if state.center_open == open {
@@ -175,7 +181,7 @@ async fn session(
                     if send(&mut client, command).await.is_err() {
                         return true;
                     }
-                    pending.sent(command, publish.read().center_open);
+                    pending.sent(command);
                 },
                 None => return false,
             },
@@ -302,13 +308,68 @@ mod tests {
     }
 
     #[test]
+    fn opening_in_first_snapshot_cannot_dismiss_the_panel() {
+        // Model a publication between the panel click and the first read.
+        let click = Instant::now();
+        let first = click + Duration::from_millis(1);
+        let state = NotificationsState {
+            availability: Availability::Ready,
+            center_open: true,
+            opened_at: Some(first),
+            ..Default::default()
+        };
+        let (backend, channel) = bus::connect(state, &Wake::default());
+        let mut panel = Panel::open_at(&channel, click);
+        assert!(!panel.should_close(&channel));
+        backend.publish.edit(|state| {
+            state.opened_at = Some(first + Duration::from_millis(1));
+            true
+        });
+        assert!(panel.should_close(&channel));
+    }
+
+    #[test]
+    fn unexpected_close_preserves_later_bell_clicks() {
+        let mut pending = Pending::default();
+        let mut state = NotificationsState::default();
+        let panel = Instant::now();
+        let step = Duration::from_millis(1);
+        // The daemon was already open at subscription. The first panel's
+        // close produces a false event even though our mirror was closed.
+        pending.sent(NotificationsCommand::CloseCenter);
+        pending.sent(NotificationsCommand::ToggleCenter(panel - step));
+        pending.sent(NotificationsCommand::CloseCenter);
+        pending.sent(NotificationsCommand::ToggleCenter(panel + step));
+        assert!(!pending.visibility(&mut state, false));
+        assert!(pending.visibility(&mut state, true));
+        assert_eq!(state.opened_at, Some(panel - step));
+        assert!(!state.covers_panel(panel));
+        assert!(pending.visibility(&mut state, false));
+        assert!(pending.visibility(&mut state, true));
+        assert_eq!(state.opened_at, Some(panel + step));
+        assert!(state.covers_panel(panel));
+    }
+
+    #[test]
+    fn silent_closes_do_not_consume_the_next_toggle() {
+        let mut pending = Pending::default();
+        let mut state = NotificationsState::default();
+        let click = Instant::now();
+        pending.sent(NotificationsCommand::CloseCenter);
+        pending.sent(NotificationsCommand::CloseCenter);
+        pending.sent(NotificationsCommand::ToggleCenter(click));
+        assert!(pending.visibility(&mut state, true));
+        assert_eq!(state.opened_at, Some(click));
+    }
+
+    #[test]
     fn delayed_toggle_does_not_dismiss_a_newer_panel() {
         let mut pending = Pending::default();
         let mut state = NotificationsState::default();
         let panel = Instant::now();
         let before = panel - Duration::from_millis(1);
-        pending.sent(NotificationsCommand::ToggleCenter(before), false);
-        pending.sent(NotificationsCommand::CloseCenter, false);
+        pending.sent(NotificationsCommand::ToggleCenter(before));
+        pending.sent(NotificationsCommand::CloseCenter);
         assert!(pending.visibility(&mut state, true));
         assert!(!state.covers_panel(panel));
         assert!(pending.visibility(&mut state, false));
@@ -321,9 +382,9 @@ mod tests {
         let mut state = NotificationsState::default();
         let panel = Instant::now();
         let step = Duration::from_millis(1);
-        pending.sent(NotificationsCommand::ToggleCenter(panel - step), false);
-        pending.sent(NotificationsCommand::CloseCenter, false);
-        pending.sent(NotificationsCommand::ToggleCenter(panel + step), false);
+        pending.sent(NotificationsCommand::ToggleCenter(panel - step));
+        pending.sent(NotificationsCommand::CloseCenter);
+        pending.sent(NotificationsCommand::ToggleCenter(panel + step));
         for open in [true, false, true] {
             pending.visibility(&mut state, open);
         }
