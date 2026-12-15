@@ -59,7 +59,7 @@ fn open(cx: &mut Cx, bar: Bar, idx: usize, pill: Rect) {
         closed(cx, bar, previous);
     }
     bar.state.update(cx, |state| {
-        if state.center_open {
+        if state.services.notifications.read().center_open {
             state
                 .services
                 .notifications
@@ -127,9 +127,8 @@ pub fn close(cx: &mut Cx, bar: Bar) {
 /// otherwise cover it.
 pub fn center_changed(cx: &mut Cx, bar: Bar) {
     let opened = bar.state.update(cx, |state| {
-        let open = state.services.notifications.read().center_open;
-        let was_open = std::mem::replace(&mut state.center_open, open);
-        open && !was_open
+        let openings = state.services.notifications.read().center_openings;
+        std::mem::replace(&mut state.center_openings, openings) != openings
     });
     if opened {
         close(cx, bar);

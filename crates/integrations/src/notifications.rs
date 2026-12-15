@@ -27,6 +27,9 @@ pub struct NotificationsState {
     pub availability: Availability,
     /// Whether the notification centre is on screen.
     pub center_open: bool,
+    /// How many times the centre has opened. A reader that misses a close and
+    /// a reopen between two snapshots still sees this change.
+    pub center_openings: u64,
     pub do_not_disturb: bool,
 }
 
@@ -108,6 +111,9 @@ fn drain(publish: &Publisher<NotificationsState>, client: &mut AsyncClient) {
     while let Some(event) = inbox.next_event::<CenterVisibility>() {
         publish.edit(|state| {
             let changed = state.center_open != event.open;
+            if changed && event.open {
+                state.center_openings += 1;
+            }
             state.center_open = event.open;
             changed
         });
