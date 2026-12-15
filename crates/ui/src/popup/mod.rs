@@ -59,7 +59,9 @@ fn open(cx: &mut Cx, bar: Bar, idx: usize, pill: Rect) {
         closed(cx, bar, previous);
     }
     bar.state.update(cx, |state| {
-        if state.services.notifications.read().center_open {
+        let notifications = state.services.notifications.read();
+        state.center_openings = notifications.center_openings;
+        if notifications.center_open {
             state
                 .services
                 .notifications
