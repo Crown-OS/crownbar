@@ -99,6 +99,10 @@ impl BarWidget for LiveChip {
         self.face.clone()
     }
 
+    fn has_popup(&self) -> bool {
+        self.face.is_some()
+    }
+
     fn popup(&mut self, services: &Services) -> Option<PopupSpec> {
         let face = self.face.as_ref()?;
         let phones = services.crownlink.read();

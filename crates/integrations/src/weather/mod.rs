@@ -72,7 +72,7 @@ pub async fn run(backend: Backend<WeatherState, WeatherCommand>) {
     let mut interest = Interest::Idle;
     // Due immediately: the first reading should be on the bar before the
     // first refresh interval has elapsed.
-    let mut due = Duration::ZERO;
+    let mut last_attempt = None;
 
     loop {
         tokio::select! {
@@ -84,7 +84,7 @@ pub async fn run(backend: Backend<WeatherState, WeatherCommand>) {
                 Some(WeatherCommand::Refresh) => {}
                 None => return,
             },
-            _ = time::sleep(due) => {}
+            _ = time::sleep_until(refresh_deadline(last_attempt, interest)) => {}
         }
 
         publish.edit(|state| !std::mem::replace(&mut state.refreshing, true));
@@ -98,11 +98,19 @@ pub async fn run(backend: Backend<WeatherState, WeatherCommand>) {
                 interest = next;
             }
         }
-        due = match landed {
-            true if interest == Interest::Panel => PANEL_REFRESH,
-            true => IDLE_REFRESH,
-            false => RETRY,
-        };
+        last_attempt = Some((time::Instant::now(), landed));
+    }
+}
+
+fn refresh_deadline(
+    last_attempt: Option<(time::Instant, bool)>,
+    interest: Interest,
+) -> time::Instant {
+    match (last_attempt, interest) {
+        (None, _) => time::Instant::now(),
+        (Some((at, false)), _) => at + RETRY,
+        (Some((at, true)), Interest::Panel) => at + PANEL_REFRESH,
+        (Some((at, true)), Interest::Idle) => at + IDLE_REFRESH,
     }
 }
 
@@ -162,4 +170,22 @@ fn fail(publish: &Publisher<WeatherState>, why: String) {
         state.availability = reason;
         changed
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changing_interest_keeps_the_last_attempt_as_the_reference() {
+        let at = time::Instant::now() - Duration::from_secs(30);
+        for interest in [Interest::Idle, Interest::Panel, Interest::Idle] {
+            let interval = match interest {
+                Interest::Panel => PANEL_REFRESH,
+                Interest::Idle => IDLE_REFRESH,
+            };
+            assert_eq!(refresh_deadline(Some((at, true)), interest), at + interval);
+            assert_eq!(refresh_deadline(Some((at, false)), interest), at + RETRY);
+        }
+    }
 }

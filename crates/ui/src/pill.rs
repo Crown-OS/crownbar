@@ -183,10 +183,7 @@ fn press(cx: &mut Cx, bar: Bar, index: usize, node: NodeId) {
         .popup
         .owner
         .with_untracked(cx, |owner| *owner == Some(index));
-    let has_panel = open_here
-        || bar
-            .state
-            .update(cx, |state| state.widgets.has_popup(index, &state.services));
+    let has_panel = open_here || bar.state.with(cx, |state| state.widgets.has_popup(index));
     if has_panel {
         popup::toggle(cx, bar, index, pill);
         return;

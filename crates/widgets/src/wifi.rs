@@ -337,6 +337,10 @@ impl BarWidget for WifiWidget {
         self.retarget()
     }
 
+    fn has_popup(&self) -> bool {
+        true
+    }
+
     fn popup(&mut self, _services: &Services) -> Option<PopupSpec> {
         Some(self.panel())
     }

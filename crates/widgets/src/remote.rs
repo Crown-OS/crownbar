@@ -107,11 +107,17 @@ impl BarWidget for RemoteWidget {
         self.surface.as_ref()
     }
 
-    fn popup(&mut self, _services: &Services) -> Option<PopupSpec> {
-        let surface = self
-            .surface
+    fn has_popup(&self) -> bool {
+        self.surface
             .as_ref()
-            .filter(|surface| surface.remote.popup.is_some())?;
+            .is_some_and(|surface| surface.remote.popup.is_some())
+    }
+
+    fn popup(&mut self, _services: &Services) -> Option<PopupSpec> {
+        if !self.has_popup() {
+            return None;
+        }
+        let surface = self.surface.as_ref()?;
         Some(PopupSpec {
             material: crate::popup::PanelMaterial::Glass,
             rows: vec![Row::Remote(surface.clone())],
@@ -174,6 +180,7 @@ mod tests {
         assert!(!widget.visible());
 
         assert!(widget.adopt(&state(1, Some(1), None)));
+        assert!(!widget.has_popup());
         assert!(widget.visible());
 
         assert!(widget.adopt(&state(1, None, Some(1))));
@@ -188,6 +195,7 @@ mod tests {
     fn the_pill_changes_with_its_tree_and_not_with_the_panel() {
         let mut widget = widget();
         widget.adopt(&state(1, Some(1), Some(1)));
+        assert!(widget.has_popup());
         assert!(!widget.adopt(&state(1, Some(1), Some(2))));
         assert!(widget.adopt(&state(1, Some(2), Some(2))));
         assert!(

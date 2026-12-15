@@ -84,8 +84,11 @@ impl WidgetRegistry {
     /// output called `output`.
     pub fn arranged(arrangement: &Arrangement, output: Option<&str>) -> Self {
         let mut registry = Self::new();
+        let mut all_chips_fit = false;
         for (slot, entry) in arrangement.entries() {
             if entry == LIVE {
+                all_chips_fit |=
+                    registry.len() + crownbar_integrations::live::MAX_CHIPS < crate::MAX_WIDGETS;
                 for chip in LiveChip::all() {
                     registry.register(Box::new(chip), slot);
                 }
@@ -96,11 +99,17 @@ impl WidgetRegistry {
                 None => log::warn!("bar.ron names `{entry}`, which is no widget"),
             }
         }
-        if !arrangement
-            .entries()
-            .any(|(_, entry)| entry == ALWAYS || entry == LIVE)
-        {
-            registry.register(Box::new(ScreencastWidget::new()), WidgetSlot::Right);
+        if !registry.placed().any(|(_, widget)| widget.id() == ALWAYS) {
+            if registry.len() == crate::MAX_WIDGETS {
+                registry.widgets.pop();
+                registry.slots.pop();
+            }
+            let indicator = if all_chips_fit {
+                ScreencastWidget::fallback()
+            } else {
+                ScreencastWidget::new()
+            };
+            registry.register(Box::new(indicator), WidgetSlot::Right);
         }
         registry
     }
@@ -147,7 +156,8 @@ mod tests {
                 "bluetooth",
                 "wifi",
                 "battery",
-                "notifications"
+                "notifications",
+                "screencast"
             ]
         );
     }
@@ -197,9 +207,8 @@ mod tests {
             right: vec!["clock".to_owned(); 80],
             ..Arrangement::default()
         };
-        assert_eq!(
-            WidgetRegistry::arranged(&arrangement, None).len(),
-            crate::MAX_WIDGETS
-        );
+        let registry = WidgetRegistry::arranged(&arrangement, None);
+        assert_eq!(registry.len(), crate::MAX_WIDGETS);
+        assert!(registry.placed().any(|(_, widget)| widget.id() == ALWAYS));
     }
 }

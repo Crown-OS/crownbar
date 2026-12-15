@@ -31,10 +31,15 @@ impl CpuTicks {
     pub fn read() -> Option<Self> {
         let mut buffer = [0; STAT_HEAD];
         let stat = read_head(Path::new("/proc/stat"), &mut buffer)?;
-        let line = stat.lines().next()?.strip_prefix("cpu ")?;
+        Self::parse(stat.lines().next()?)
+    }
+
+    fn parse(line: &str) -> Option<Self> {
+        let line = line.strip_prefix("cpu ")?;
         // user nice system idle iowait irq softirq steal …
         let (total, idle) = line
             .split_whitespace()
+            .take(8)
             .filter_map(|field| field.parse::<u64>().ok())
             .enumerate()
             .fold((0, 0), |(total, idle), (column, ticks)| {
@@ -91,10 +96,14 @@ pub fn cpu_clock_mhz(files: &[PathBuf]) -> Option<f32> {
     (count > 0).then(|| total as f32 / count as f32 / 1000.0)
 }
 
-/// Total and available memory, in bytes.
+/// Used and total memory, in bytes.
 pub fn memory() -> Option<(u64, u64)> {
     let mut buffer = [0; MEMINFO_HEAD];
     let meminfo = read_head(Path::new("/proc/meminfo"), &mut buffer)?;
+    parse_memory(meminfo)
+}
+
+fn parse_memory(meminfo: &str) -> Option<(u64, u64)> {
     let mut total = None;
     let mut available = None;
     for line in meminfo.lines() {
@@ -111,7 +120,8 @@ pub fn memory() -> Option<(u64, u64)> {
             break;
         }
     }
-    Some((total? * 1024, available? * 1024))
+    let total = total?;
+    Some((total.saturating_sub(available?) * 1024, total * 1024))
 }
 
 /// The render node's own counters, which hwmon does not carry.
@@ -199,4 +209,27 @@ pub fn cpu_model() -> Option<String> {
 
 fn exists(path: PathBuf) -> Option<PathBuf> {
     path.is_file().then_some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guest_time_is_already_in_user_and_nice() {
+        let ticks = CpuTicks::parse("cpu 40 10 0 50 0 0 0 0 40 10");
+        assert_eq!(
+            ticks.and_then(|now| now.since(CpuTicks::default())),
+            Some(0.5)
+        );
+    }
+
+    #[test]
+    fn memory_reports_used_and_total_bytes() {
+        assert_eq!(
+            parse_memory("MemTotal: 10 kB\nMemAvailable: 4 kB"),
+            Some((6144, 10240))
+        );
+        assert_eq!(parse_memory("MemTotal: 10 kB"), None);
+    }
 }

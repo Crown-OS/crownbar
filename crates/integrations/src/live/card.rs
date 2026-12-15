@@ -38,6 +38,7 @@ struct Held {
     caption: Caption,
     reveal_at: Instant,
     expires: Option<Instant>,
+    published: bool,
     finished: Option<(Outcome, Instant)>,
 }
 
@@ -56,6 +57,7 @@ impl Held {
                 .map(|ttl| now + Duration::from_millis(ttl.into())),
             caption,
             card,
+            published: false,
             finished: None,
         }
     }
@@ -76,7 +78,7 @@ impl Held {
             || (self.finished.is_none() && self.card.pid.is_some_and(|pid| !proc::alive(pid)))
     }
 
-    fn activity(&self, feed: &Feed<CardInput>, now: Instant) -> Activity {
+    fn activity(&self, feed: &Feed<CardInput>) -> Activity {
         let card = &self.card;
         let base = Activity::new(
             feed.key(self.key.clone()),
@@ -91,8 +93,10 @@ impl Held {
             Some(detail) => base.detail("Detail", detail.as_str()),
             None => base,
         };
-        let elapsed = match self.caption {
-            Caption::Since(start) => Caption::Frozen(now.saturating_duration_since(start)),
+        let elapsed = match (&self.caption, self.finished) {
+            (Caption::Since(start), Some((_, end))) => {
+                Caption::Frozen(end.saturating_duration_since(*start))
+            }
             _ => Caption::None,
         };
         match self.finished {
@@ -125,6 +129,12 @@ impl CardSource {
         }
         match self.cards.iter_mut().find(|held| *held.key == *card.key) {
             Some(held) => {
+                if held.published && held.card == card {
+                    held.expires = card
+                        .ttl_ms
+                        .map(|ttl| now + Duration::from_millis(ttl.into()));
+                    return;
+                }
                 let revealed = held.revealed(now);
                 *held = Held::new(card, now);
                 if revealed {
@@ -144,6 +154,7 @@ impl CardSource {
         let index = self.cards.iter().position(|held| &*held.key == key)?;
         let held = &mut self.cards[index];
         if held.revealed(now) && outcome != Outcome::Dropped {
+            held.published = false;
             held.finished = Some((outcome, now));
             return None;
         }
@@ -151,16 +162,17 @@ impl CardSource {
     }
 
     fn publish(&mut self, feed: &Feed<CardInput>, now: Instant) {
-        self.cards.retain(|held| {
-            let done = held.done(now);
-            if done {
+        self.cards.retain_mut(|held| {
+            if held.done(now) {
                 feed.retire(held.key.clone());
+                return false;
             }
-            !done
+            if !held.published && held.revealed(now) {
+                feed.show(held.activity(feed));
+                held.published = true;
+            }
+            true
         });
-        for held in self.cards.iter().filter(|held| held.revealed(now)) {
-            feed.show(held.activity(feed, now));
-        }
     }
 
     fn deadline(&self, now: Instant) -> Option<Instant> {
@@ -250,5 +262,50 @@ mod tests {
         assert_eq!(source.end("run-1", Outcome::Failed(2), now), None);
         assert!(!source.cards[0].done(now));
         assert!(source.cards[0].done(now + LINGER));
+    }
+
+    #[test]
+    fn completed_jobs_keep_their_elapsed_time() {
+        let start = Instant::now();
+        let feed = Feed::detached(Origin::Card);
+        for outcome in [Outcome::Done, Outcome::Failed(1)] {
+            let mut source = CardSource::default();
+            source.post(card("job", 0), start);
+            source.cards[0].caption = Caption::Since(start);
+            let elapsed = Duration::from_secs(3);
+            source.end("job", outcome, start + elapsed);
+            assert_eq!(
+                source.cards[0].activity(&feed).caption,
+                Caption::Frozen(elapsed)
+            );
+        }
+    }
+
+    #[test]
+    fn only_newly_visible_or_changed_cards_need_publication() {
+        let now = Instant::now();
+        let feed = Feed::detached(Origin::Card);
+        let mut source = CardSource::default();
+        source.post(card("job", 1000), now);
+        source.publish(&feed, now);
+        assert!(!source.cards[0].published);
+        let later = now + Duration::from_secs(1);
+        source.publish(&feed, later);
+        assert!(source.cards[0].published);
+        source.post(card("job", 1000), later);
+        assert!(source.cards[0].published);
+        source.post(
+            Card {
+                progress: Some(0.5),
+                ..card("job", 1000)
+            },
+            later,
+        );
+        assert!(!source.cards[0].published);
+        source.publish(&feed, later);
+        source.end("job", Outcome::Done, later);
+        assert!(!source.cards[0].published);
+        source.publish(&feed, later + LINGER);
+        assert!(source.cards.is_empty());
     }
 }
