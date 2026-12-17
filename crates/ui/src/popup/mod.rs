@@ -21,6 +21,7 @@ use kurbo::{Rect, Vec2};
 use crate::{
     frames::animate, icons::ICON_BOX, state::Bar, theme::PILL_PAD_X, util::signal::set_if_changed,
 };
+use crownbar_integrations::notifications::Panel;
 use crownbar_widgets::{AfterAction, PopupAction, bit};
 use motion::{Opening, PanelMotion};
 
@@ -58,6 +59,7 @@ fn open(cx: &mut Cx, bar: Bar, idx: usize, pill: Rect) {
         closed(cx, bar, previous);
     }
     bar.state.update(cx, |state| {
+        state.panel = Some(Panel::open(&state.services.notifications));
         if let Some(widget) = state.widgets.widget_mut(idx) {
             widget.popup_opened(&state.services);
         }
@@ -114,6 +116,20 @@ pub fn close(cx: &mut Cx, bar: Bar) {
     bar.popup.owner.set(cx, None);
     bar.popup.motion.update(cx, |motion| motion.close());
     animate(cx, bar, 0);
+}
+
+/// Put the panel away when the notification center comes out, which would
+/// otherwise cover it.
+pub fn center_changed(cx: &mut Cx, bar: Bar) {
+    let opened = bar.state.update(cx, |state| {
+        state
+            .panel
+            .as_mut()
+            .is_some_and(|panel| panel.should_close(&state.services.notifications))
+    });
+    if opened {
+        close(cx, bar);
+    }
 }
 
 /// Take the panel down at once, skipping its exit: the widgets it belonged
@@ -197,6 +213,7 @@ fn from_surface_top(bar: Bar, rect: Rect, surface_height: f64) -> Rect {
 /// A widget that started a poll loop when its panel opened stops it here.
 fn closed(cx: &mut Cx, bar: Bar, idx: usize) {
     bar.state.update(cx, |state| {
+        state.panel = None;
         if let Some(widget) = state.widgets.widget_mut(idx) {
             widget.popup_closed(&state.services);
         }

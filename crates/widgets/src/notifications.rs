@@ -76,7 +76,7 @@ impl BarWidget for NotificationsWidget {
     fn on_click(&mut self, services: &Services) -> bool {
         services
             .notifications
-            .send(NotificationsCommand::ToggleCenter);
+            .send(NotificationsCommand::ToggleCenter(std::time::Instant::now()));
         false
     }
 

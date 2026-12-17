@@ -49,6 +49,7 @@ fn services_changed(cx: &mut Cx, bar: Bar) {
         animate(cx, bar, changed);
     }
     bar.restate_stale_panel(cx);
+    popup::center_changed(cx, bar);
     island::alert::raise(cx, bar);
     // Caffeine's inhibitor is a Wayland object on the bar's own surface, so
     // the intent the service holds is turned into one here.

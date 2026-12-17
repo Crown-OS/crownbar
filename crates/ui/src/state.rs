@@ -26,6 +26,8 @@ pub struct BarState {
     pub services: Arc<Services>,
     /// The name of the output this bar is on.
     pub output: Option<Arc<str>>,
+    /// Tracks notification center changes while the panel is active.
+    pub panel: Option<crownbar_integrations::notifications::Panel>,
 }
 
 /// Where each mounted pill is, so a panel can open out of it without a
