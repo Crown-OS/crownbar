@@ -170,7 +170,7 @@ const fn after_hold(paused: bool, verdict: Verdict) -> AfterHold {
     match (paused, verdict) {
         (false, Verdict::Allow) => AfterHold::Nothing,
         (true, Verdict::Allow) => AfterHold::ToolAgain,
-        (_, Verdict::Block) => AfterHold::ToolDone,
+        (_, Verdict::Block | Verdict::Unavailable) => AfterHold::ToolDone,
     }
 }
 

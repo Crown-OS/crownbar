@@ -17,6 +17,7 @@ const BLOCK_EXIT_CODE: u8 = 2;
 pub enum Verdict {
     Allow,
     Block,
+    Unavailable,
 }
 
 impl Verdict {
@@ -58,23 +59,30 @@ impl Reply {
 /// The reply of `tool` for `verdict`. Codex and Gemini read stdout as JSON,
 /// so an allowed call gets an empty object: silence is not valid there.
 pub fn reply(tool: AgentTool, verdict: Verdict) -> Reply {
-    match (verdict, tool) {
-        (Verdict::Allow, AgentTool::Codex | AgentTool::Gemini) => Reply::json(json!({})),
-        (Verdict::Allow, AgentTool::ClaudeCode | AgentTool::OpenCode) => Reply::silent(),
-        (Verdict::Block, AgentTool::ClaudeCode | AgentTool::Codex) => Reply::json(json!({
+    let reason = match verdict {
+        Verdict::Allow => {
+            return match tool {
+                AgentTool::Codex | AgentTool::Gemini => Reply::json(json!({})),
+                AgentTool::ClaudeCode | AgentTool::OpenCode => Reply::silent(),
+            };
+        }
+        Verdict::Block => STOPPED_REASON,
+        Verdict::Unavailable => {
+            "Could not confirm that this task can run. Check its workspace before continuing."
+        }
+    };
+    match tool {
+        AgentTool::ClaudeCode | AgentTool::Codex => Reply::json(json!({
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
-                "permissionDecisionReason": STOPPED_REASON,
+                "permissionDecisionReason": reason,
             }
         })),
-        (Verdict::Block, AgentTool::Gemini) => Reply::json(json!({
-            "decision": "deny",
-            "reason": STOPPED_REASON,
-        })),
-        (Verdict::Block, AgentTool::OpenCode) => Reply {
+        AgentTool::Gemini => Reply::json(json!({"decision": "deny", "reason": reason})),
+        AgentTool::OpenCode => Reply {
             stdout: None,
-            stderr: Some(STOPPED_REASON),
+            stderr: Some(reason),
             exit_code: BLOCK_EXIT_CODE,
         },
     }
