@@ -205,6 +205,7 @@ fn panel_rows_resolve_to_the_design() {
         hover: Color,
         switch_off: [Color; 2],
         danger: Color,
+        accent: Color,
     }
     let cases = [
         (
@@ -217,6 +218,7 @@ fn panel_rows_resolve_to_the_design() {
                 hover: design(0x10_12_18, 0.06),
                 switch_off: [design(0x10_12_18, 0.12), design(0x10_12_18, 0.06)],
                 danger: design(0xC2_27_27, 1.0),
+                accent: design(0x6D_48_E8, 1.0),
             },
         ),
         (
@@ -228,7 +230,8 @@ fn panel_rows_resolve_to_the_design() {
                 separator: design(0xFF_FF_FF, 0.12),
                 hover: design(0xFF_FF_FF, 0.09),
                 switch_off: [design(0xFF_FF_FF, 0.20), design(0xFF_FF_FF, 0.09)],
-                danger: design(0xF8_71_71, 1.0),
+                danger: design(0xEB_57_57, 1.0),
+                accent: design(0x71_70_FF, 1.0),
             },
         ),
     ];
@@ -250,6 +253,6 @@ fn panel_rows_resolve_to_the_design() {
             "{mode:?} switch at rest",
         );
         assert_eq!(rows.status.danger, expected.danger, "{mode:?} danger");
-        assert_eq!(rows.accent.end, design(0x6D_48_E8, 1.0), "{mode:?} accent");
+        assert_eq!(rows.accent.end, expected.accent, "{mode:?} accent");
     }
 }
