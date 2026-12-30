@@ -19,6 +19,15 @@ pub enum SettingsPane {
 }
 
 impl SettingsPane {
+    /// Check once when building the widget. Do not walk PATH on each frame.
+    pub fn available(self) -> bool {
+        (self.page().is_some() && cmd::exists(OPEN_PAGE.application))
+            || self
+                .fallbacks()
+                .iter()
+                .any(|(program, _)| cmd::exists(program))
+    }
+
     fn page(self) -> Option<Page> {
         Some(match self {
             Self::Sound | Self::SoundInput => Page::Sound,

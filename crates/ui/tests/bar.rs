@@ -54,7 +54,10 @@ fn the_clock_opens_its_panel_and_a_click_outside_puts_it_away() {
         "{}",
         app.snapshot()
     );
-    assert!(app.exists(role(Role::Button).name("Date & Time Settings…")));
+    assert_eq!(
+        app.exists(role(Role::Button).name("Date & Time Settings…")),
+        crownbar_integrations::SettingsPane::DateTime.available()
+    );
     let open = input_region(&mut app);
     assert!(
         open.iter().any(|rect| rect.max_y() >= SURFACE.1),
