@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use crate::{
     AfterAction, BarWidget, Icon, PopupAction, PopupSpec, Rune,
-    animation::Spring,
+    animation::{FrameStep, Spring},
     phone,
     popup::{Header, Item, PanelBuilder, Row},
     snapshot::Snapshot,
@@ -203,13 +203,13 @@ impl BarWidget for BatteryWidget {
         }
     }
 
-    fn tick_animation(&mut self, dt: f32) -> bool {
+    fn tick_animation(&mut self, frame: FrameStep) -> bool {
         let mut busy = false;
         for spring in self.springs() {
             if spring.at_rest() {
                 continue;
             }
-            spring.step(dt);
+            spring.step(frame.spring_secs());
             busy |= !spring.at_rest();
         }
         busy

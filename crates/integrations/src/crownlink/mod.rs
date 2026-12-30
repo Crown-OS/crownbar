@@ -9,8 +9,9 @@
 //! crownlink may not be installed, may start after the bar and may be
 //! restarted under it, so the loop reconnects for as long as the bar lives and
 //! shows no devices meanwhile. Its events are neither replayed nor reliable,
-//! so every connection starts from a fresh listing and every new listing is
-//! taken as the whole truth. Commands issued while it is down are dropped: a
+//! so every connection starts from a fresh listing, every new listing is
+//! taken as the whole truth, and while events arrive everything is read again
+//! now and then. Commands issued while it is down are dropped: a
 //! hang-up asked of a daemon that is not there has nothing left to end.
 //!
 //! Every device is its own entry, keyed by its id, so any number of phones —
@@ -22,7 +23,6 @@ mod device;
 mod roster;
 mod session;
 mod stream;
-mod topic;
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -87,6 +87,19 @@ impl PhoneCommand {
             | Self::ShareWifi(id, _)
             | Self::RequestWifi(id, _) => Some(*id),
             Self::StopLocalRing => None,
+        }
+    }
+
+    /// The feature the command needs the device to share still. Whatever ends
+    /// something needs none.
+    fn starts(&self) -> Option<Feature> {
+        match self {
+            Self::Start(_, stream) => Some(stream.feature()),
+            Self::SetHotspot(..) => Some(Feature::Hotspot),
+            Self::LiveAction(..) => Some(Feature::LiveActivities),
+            Self::RingDevice(_) => Some(Feature::FindMy),
+            Self::ShareWifi(..) | Self::RequestWifi(..) => Some(Feature::WifiSharing),
+            Self::Stop(..) | Self::HangUp(_) | Self::StopRinging(_) | Self::StopLocalRing => None,
         }
     }
 }

@@ -11,7 +11,7 @@
 
 use std::{thread::sleep, time::Duration};
 
-use crownbar_integrations::{Availability, Services, Wake};
+use crownbar_integrations::{Availability, Services, Wake, audio};
 
 /// How long to let a service settle before believing its snapshot.
 const SETTLE: Duration = Duration::from_millis(2500);
@@ -102,7 +102,7 @@ fn the_notification_centre_answers_or_says_why(services: &Services) {
 fn audio_finds_its_devices(services: &Services) {
     let audio = services.audio.read();
     match &audio.availability {
-        Availability::Ready => {
+        audio::Availability::Ready => {
             assert!(
                 !audio.outputs.is_empty(),
                 "pipewire answered but listed no output devices, so either the \

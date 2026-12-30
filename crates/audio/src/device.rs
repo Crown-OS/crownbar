@@ -1,18 +1,24 @@
-//! What an audio device is, in the bar's terms.
+//! What an audio device is, in a mixer's terms.
 
-use bluer::Address;
 use pipewire_native::properties::Properties;
 
-/// A PipeWire global, identified the way the server does. Not stable across a
-/// server restart, which is why a default-device write quotes [`Device::name`].
-pub type NodeId = u32;
+use crate::utils::bluetooth_address;
+
+/// The `object.serial` of a node. PipeWire gives the global id of a removed
+/// node to the next one, but never its serial, so an id that is out of date
+/// addresses nothing. It does not survive a server restart: a default-device
+/// write quotes [`Device::name`].
+pub type NodeId = u64;
+
+/// The global id of a sound card, as its nodes quote it.
+pub type CardId = u32;
 
 /// Perceptual volume — the number the slider draws — and the mute bit.
 ///
 /// This is deliberately *not* PipeWire's gain: `gain = level³`. A linear
 /// slider sounds broken, because half travel is already near-silent. Doing the
 /// mapping here rather than in the widget is what keeps the bar, a future OSD
-/// and crownsettings from disagreeing about what 40% means.
+/// and Settings from disagreeing about what 40% means.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Volume {
     pub level: f32,
@@ -138,14 +144,14 @@ pub struct Device {
     pub volume: Volume,
     pub default: bool,
     /// The card behind it, for route switching.
-    pub card: Option<NodeId>,
+    pub card: Option<CardId>,
     /// `card.profile.device` — which of that card's ports this node plays out
     /// of, and the key that picks its route.
     pub card_port: Option<i32>,
     /// Route priority; a panel sorts on it so Speakers outranks HDMI 3.
     pub priority: i32,
     /// `api.bluez5.address`, which finds the Bluetooth device and its battery.
-    pub bluetooth_address: Option<Address>,
+    pub bluetooth_address: Option<[u8; 6]>,
 }
 
 /// One application playing or recording.
@@ -182,7 +188,7 @@ impl Device {
             priority: props.get_i32("priority.session").unwrap_or(0),
             bluetooth_address: props
                 .get("api.bluez5.address")
-                .and_then(|address| address.parse().ok()),
+                .and_then(bluetooth_address::parse),
         }
     }
 

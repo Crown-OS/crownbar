@@ -78,12 +78,12 @@ impl<B: Bridge> LiveSource for Bridged<B> {
                 signal = feed.next() => match signal {
                     Some(Signal::Steer(Steer::Control(id, control))) => {
                         if let Some(command) = bridge.command(&id, control) {
-                            let _ = tap.commands.send(command);
+                            tap.send(command);
                         }
                     }
                     Some(Signal::Steer(Steer::Action(id, press))) => {
                         if let Some(command) = bridge.command(&id, Control::Action(press.index)) {
-                            let _ = tap.commands.send(command);
+                            tap.send(command);
                         }
                     }
                     Some(Signal::Steer(Steer::Seek(..) | Steer::Event(..))) => {}

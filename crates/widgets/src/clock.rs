@@ -19,6 +19,7 @@ use crownbar_integrations::{
 
 pub struct ClockWidget {
     label: String,
+    settings_available: bool,
     targets: Vec<Option<Target>>,
 }
 
@@ -31,6 +32,7 @@ impl ClockWidget {
     pub fn new() -> Self {
         let mut widget = Self {
             label: String::new(),
+            settings_available: SettingsPane::DateTime.available(),
             targets: Vec::new(),
         };
         widget.refresh();
@@ -82,8 +84,10 @@ impl BarWidget for ClockWidget {
             today.month() as u8,
             today.day() as u8,
         )));
-        panel.row(Row::Separator);
-        panel.action(Row::action("Date & Time Settings…"), Target::Settings);
+        if self.settings_available {
+            panel.row(Row::Separator);
+            panel.action(Row::action("Date & Time Settings…"), Target::Settings);
+        }
 
         let (spec, targets) = panel.finish();
         self.targets = targets;

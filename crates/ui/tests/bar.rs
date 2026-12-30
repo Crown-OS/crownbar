@@ -54,7 +54,10 @@ fn the_clock_opens_its_panel_and_a_click_outside_puts_it_away() {
         "{}",
         app.snapshot()
     );
-    assert!(app.exists(role(Role::Button).name("Date & Time Settings…")));
+    assert_eq!(
+        app.exists(role(Role::Button).name("Date & Time Settings…")),
+        crownbar_integrations::SettingsPane::DateTime.available()
+    );
     let open = input_region(&mut app);
     assert!(
         open.iter().any(|rect| rect.max_y() >= SURFACE.1),
@@ -289,4 +292,51 @@ fn a_popup_waits_for_resize_without_polling_and_can_be_cancelled() {
     assert!(!tilts(&app.frame_snapshot()).is_empty());
     app.settle();
     assert!(app.exists(role(Role::Group).name("Calendar")));
+}
+
+#[test]
+fn turning_motion_off_lands_an_opening_panel_and_later_panels_do_not_move() {
+    use crownui::prelude::MotionPolicy;
+
+    let (mut app, _) = bar();
+    app.click(role(Role::Button).name("clock"));
+    app.advance_ms(90);
+    assert!(!tilts(&app.frame_snapshot()).is_empty());
+
+    app.set_motion_policy(MotionPolicy::None);
+    app.advance_ms(33);
+    let landed = app.frame_snapshot();
+    assert!(tilts(&landed).is_empty(), "the panel is still turning");
+    app.settle();
+    assert!(app.exists(role(Role::Group).name("Calendar")));
+
+    app.click(role(Role::Button).name("clock"));
+    app.advance_ms(50);
+    assert!(!app.exists(role(Role::Group).name("Calendar")));
+
+    app.set_motion_policy(MotionPolicy::Standard);
+    app.click(role(Role::Button).name("clock"));
+    app.advance_ms(90);
+    assert!(
+        !tilts(&app.frame_snapshot()).is_empty(),
+        "motion did not come back"
+    );
+}
+
+#[test]
+fn a_still_bar_steps_its_widgets_once_when_motion_comes_back() {
+    use crownui::prelude::MotionPolicy;
+
+    let (mut app, _) = bar_with(BarSettings {
+        left: vec!["clock".into()],
+        center: Vec::new(),
+        right: Vec::new(),
+        ..BarSettings::default()
+    });
+    app.set_motion_policy(MotionPolicy::None).settle();
+    assert!(!app.ui().wants_animation_frame());
+    app.ui().set_motion_policy(MotionPolicy::Standard);
+    assert!(app.ui().wants_animation_frame());
+    app.settle();
+    assert!(!app.ui().wants_animation_frame());
 }

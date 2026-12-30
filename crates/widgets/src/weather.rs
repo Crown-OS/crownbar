@@ -7,7 +7,7 @@
 
 use crate::{
     AfterAction, BarWidget, Icon, PopupAction, PopupSpec, Rune,
-    animation::Spring,
+    animation::{FrameStep, Spring},
     popup::{Header, Item, PanelBuilder, Row},
     snapshot::Snapshot,
 };
@@ -200,11 +200,11 @@ impl BarWidget for WeatherWidget {
         self.weather.panel_stale()
     }
 
-    fn tick_animation(&mut self, dt: f32) -> bool {
+    fn tick_animation(&mut self, frame: FrameStep) -> bool {
         let mut alive = false;
         for spring in [&mut self.blend, &mut self.night] {
             if !spring.at_rest() {
-                spring.step(dt);
+                spring.step(frame.spring_secs());
                 alive |= !spring.at_rest();
             }
         }

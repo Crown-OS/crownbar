@@ -89,6 +89,7 @@ pub fn root(
             bar::bar_ground(bar),
             popup::panel_host(bar),
             bar::bar_pills(bar),
+            frames::motion_wakeup(bar),
         ))
         .font_family(INTER_FAMILY)
         .on_pointer_enter(move |cx, _| popup::pointer_entered_bar(cx, bar))

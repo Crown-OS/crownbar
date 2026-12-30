@@ -11,6 +11,7 @@ crownbar-config = { path = "crates/config" }
 crownbar-integrations = { path = "crates/integrations" }
 crownbar-ui = { path = "crates/ui" }
 crownbar-widgets = { path = "crates/widgets" }
+crownos-audio = { path = "crates/audio" }
 
 crownui = { git = "https://github.com/crown-os/crownui", default-features = false, features = ["wayland", "impeller", "static", "tokio"] }
 crownconfig = { git = "https://github.com/crown-os/crownui" }

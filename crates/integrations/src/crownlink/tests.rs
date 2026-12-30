@@ -4,7 +4,7 @@
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -50,10 +50,13 @@ enum Asked {
     RequestWifi(DeviceId, String),
 }
 
+type Listing = Arc<Mutex<Vec<DeviceInfo>>>;
+
 /// A crownlink that lists `devices`, reports every hotspot on, an upload
 /// going on the first of them and the second ringing this computer, and
 /// records every command instead of carrying it out.
 struct FakeCrownlink {
+    devices: Listing,
     events: UnboundedSender<Emit>,
     asked: UnboundedReceiver<Asked>,
     task: JoinHandle<()>,
@@ -66,8 +69,14 @@ impl FakeCrownlink {
             .build()?;
         let (events, mut outbox) = unbounded_channel::<Emit>();
         let (record, asked) = unbounded_channel();
+        let devices: Listing = Arc::new(Mutex::new(devices));
+        let listing = devices.clone();
         let task = tokio::spawn(async move {
             let dispatch = move |server: &mut Server, peer, message: Message| {
+                let devices = listing
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
                 let reply = answer(&devices, &record, &message)?;
                 if message.kind == Kind::Request {
                     server.reply(peer, message.req_id, &reply, Vec::new())?;
@@ -83,10 +92,16 @@ impl FakeCrownlink {
             .await;
         });
         Ok(Self {
+            devices,
             events,
             asked,
             task,
         })
+    }
+
+    /// Changes the listing and loses the events that would have said so.
+    fn change_silently(&self, devices: Vec<DeviceInfo>) {
+        *self.devices.lock().unwrap_or_else(PoisonError::into_inner) = devices;
     }
 
     fn emit<E: EventMsg + Send + 'static>(&self, event: E) {
@@ -458,6 +473,57 @@ async fn a_crownlink_without_live_activities_still_lists_its_devices() -> Result
     assert!(state.availability.usable());
     assert!(activity_ids(&state, PIXEL).is_empty());
     task.abort();
+    let _ = std::fs::remove_dir_all(directory);
+    Ok(())
+}
+
+#[tokio::test]
+async fn reading_everything_again_repairs_lost_events() -> Result<(), Error> {
+    let directory = private_directory();
+    let crownlink = FakeCrownlink::start(
+        &directory,
+        vec![
+            phone(PIXEL, "Pixel 8", &[Feature::Camera]),
+            phone(ONEPLUS, "OnePlus 11 5G", &[]),
+        ],
+    )?;
+    let Some(mut session) = Session::open(Some(&directory)).await else {
+        panic!("the stand-in accepts a session");
+    };
+    session.relist().await?;
+    assert_eq!(names(&session.mirror.state).len(), 2);
+
+    let mut revoked = phone(PIXEL, "Pixel 8", &[]);
+    revoked.features = revoked.features.without(Feature::Camera);
+    crownlink.change_silently(vec![revoked]);
+    session.reread().await?;
+    let state = &session.mirror.state;
+    assert_eq!(names(state), ["Pixel 8"]);
+    assert!(
+        state
+            .device(PIXEL)
+            .is_some_and(|device| !device.allows(Feature::Camera))
+    );
+    assert_eq!(state.ringing_here, None);
+    let _ = std::fs::remove_dir_all(directory);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_command_for_a_revoked_feature_is_not_sent() -> Result<(), Error> {
+    let directory = private_directory();
+    let mut pixel = phone(PIXEL, "Pixel 8", &[]);
+    pixel.features = pixel.features.without(Feature::Mic);
+    let mut crownlink = FakeCrownlink::start(&directory, vec![pixel])?;
+    let channel = start_service(&directory);
+    until(&channel, |state| state.devices.len() == 1).await;
+
+    channel.send(PhoneCommand::Start(PIXEL, Stream::Mic));
+    channel.send(PhoneCommand::Stop(PIXEL, Stream::Mic));
+    assert_eq!(
+        crownlink.next_asked().await,
+        Some(Asked::Stop(PIXEL, Feature::Mic))
+    );
     let _ = std::fs::remove_dir_all(directory);
     Ok(())
 }

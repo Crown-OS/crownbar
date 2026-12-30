@@ -106,11 +106,14 @@ impl<S, C> Channel<S, C> {
 
     /// Both halves of the channel for another backend to follow: a watch on
     /// the snapshots and a pipe for commands.
-    pub fn tap(&self) -> Tap<S, C> {
-        Tap {
-            state: self.state.clone(),
-            commands: self.commands.clone(),
-        }
+    pub fn tap(&self) -> Tap<S, C>
+    where
+        C: Send + 'static,
+    {
+        let commands = self.commands.clone();
+        Tap::new(self.state.clone(), move |command| {
+            let _ = commands.send(command);
+        })
     }
 
     /// A pipe of its own into the backend, for a sender that outlives any
@@ -121,9 +124,30 @@ impl<S, C> Channel<S, C> {
 }
 
 /// A service as another backend sees it.
+#[derive(Clone)]
 pub struct Tap<S, C> {
     pub state: watch::Receiver<Arc<S>>,
-    pub commands: mpsc::UnboundedSender<C>,
+    dispatch: Arc<dyn Fn(C) + Send + Sync>,
+}
+
+impl<S, C> Tap<S, C> {
+    pub fn new(
+        state: watch::Receiver<Arc<S>>,
+        dispatch: impl Fn(C) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            state,
+            dispatch: Arc::new(dispatch),
+        }
+    }
+
+    pub fn read(&self) -> Arc<S> {
+        self.state.borrow().clone()
+    }
+
+    pub fn send(&self, command: C) {
+        (self.dispatch)(command);
+    }
 }
 
 /// Wire up one service.

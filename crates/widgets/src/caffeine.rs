@@ -8,7 +8,7 @@ use std::{sync::Arc, time::Duration};
 
 use crate::{
     AfterAction, BarWidget, Icon, PopupAction, PopupSpec,
-    animation::Spring,
+    animation::{FrameStep, Spring},
     popup::{Header, Item, PanelBuilder, Row},
 };
 use crownbar_integrations::{
@@ -123,11 +123,11 @@ impl BarWidget for CaffeineWidget {
         }
     }
 
-    fn tick_animation(&mut self, dt: f32) -> bool {
+    fn tick_animation(&mut self, frame: FrameStep) -> bool {
         if self.on.at_rest() {
             return false;
         }
-        self.on.step(dt);
+        self.on.step(frame.spring_secs());
         !self.on.at_rest()
     }
 }

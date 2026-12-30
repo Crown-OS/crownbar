@@ -64,8 +64,7 @@ impl Services {
         let (assistant_backend, assistant) =
             bus::connect(assistant::AssistantSnapshot::default(), &wake);
         rt.spawn(assistant::run(assistant_backend));
-        let (audio_backend, audio) = bus::connect(audio::AudioState::default(), &wake);
-        audio::run(audio_backend, rt.handle().clone());
+        let audio = audio::start(&wake, rt.handle());
 
         let (battery_backend, battery) = bus::connect(battery::BatteryState::default(), &wake);
         rt.spawn(battery::run(battery_backend));
@@ -117,7 +116,7 @@ impl Services {
 
         let (live_backend, live) = bus::connect(live::LiveState::default(), &wake);
         let bridges = live::Bridges {
-            audio: audio.tap(),
+            audio: audio.clone(),
             screencast: screencast.tap(),
             caffeine: caffeine.tap(),
             crownlink: crownlink.tap(),
@@ -153,7 +152,7 @@ impl Services {
         let wake = Wake::default();
         Ok(Arc::new(Self {
             assistant: bus::connect(snapshots.assistant, &wake).1,
-            audio: bus::connect(snapshots.audio, &wake).1,
+            audio: bus::connect(snapshots.audio, &wake).1.tap(),
             battery: bus::connect(snapshots.battery, &wake).1,
             brightness: bus::connect(snapshots.brightness, &wake).1,
             caffeine: bus::connect(snapshots.caffeine, &wake).1,

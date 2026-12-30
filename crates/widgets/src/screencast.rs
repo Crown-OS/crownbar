@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use crate::{
     AfterAction, BarWidget, Icon, PopupAction, PopupSpec, Rune,
-    animation::Spring,
+    animation::{FrameStep, Spring},
     popup::{Header, Item, PanelBuilder, Row},
 };
 use crownbar_integrations::{
@@ -140,11 +140,11 @@ impl BarWidget for ScreencastWidget {
         }
     }
 
-    fn tick_animation(&mut self, dt: f32) -> bool {
+    fn tick_animation(&mut self, frame: FrameStep) -> bool {
         if self.flash.at_rest() {
             return false;
         }
-        self.flash.step(dt);
+        self.flash.step(frame.spring_secs());
         !self.flash.at_rest()
     }
 }

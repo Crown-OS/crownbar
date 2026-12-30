@@ -2,22 +2,22 @@
 //!
 //! A node's own `Props` is a second, independent gain: writing it works, but
 //! `wpctl`, the volume keys and pavucontrol all drive the card's *route*, so a
-//! bar that wrote only the node would move a slider nothing else could see and
+//! mixer that wrote only the node would move a slider nothing else could see and
 //! leave two gains stacked on top of each other. Devices that have no route —
 //! Bluetooth sinks, application streams — still take the node path.
 
 use pipewire_native::proxy::device::Device;
 use pipewire_native_spa::{
-    param::{ParamType, props::Prop, route::Route},
+    param::{ParamType, route::Route},
     pod::{
         RawPodOwned,
         builder::{Builder, ObjectBuilder},
         parser::Parser,
-        types::{Id, ObjectType, PropertyFlags, Type},
+        types::{Id, ObjectType, PropertyFlags},
     },
 };
 
-use crate::audio::{device::Volume, props::PropsUpdate};
+use crate::props::PropsUpdate;
 
 /// Which way a route carries audio. The pod stores this as an id, and SPA
 /// numbers directions input-first.
@@ -40,7 +40,29 @@ pub struct Port {
     /// which port it plays out of.
     pub device: i32,
     pub output: bool,
-    pub volume: Volume,
+}
+
+/// The active port of each node of one card.
+#[derive(Default)]
+pub struct Routes(Vec<Port>);
+
+impl Routes {
+    /// Takes over a port the card reports as active. It replaces the port that
+    /// the same node played out of before: writing the volume of an inactive
+    /// route moves the sound back to that port.
+    pub fn follow(&mut self, port: Port) {
+        self.0
+            .retain(|held| (held.device, held.output) != (port.device, port.output));
+        self.0.push(port);
+    }
+
+    /// The port a node plays out of, by its `card.profile.device`.
+    pub fn active(&self, card_port: i32, output: bool) -> Option<Port> {
+        self.0
+            .iter()
+            .find(|port| port.device == card_port && port.output == output)
+            .copied()
+    }
 }
 
 /// Decode one `Route` param. `None` for a pod that carries no index — an
@@ -49,7 +71,6 @@ pub fn decode(pod: &RawPodOwned) -> Option<Port> {
     let mut index = None;
     let mut device = None;
     let mut output = true;
-    let mut volume = Volume::default();
 
     let mut parser = Parser::new(pod.data());
     parser
@@ -64,14 +85,6 @@ pub fn decode(pod: &RawPodOwned) -> Option<Port> {
                             .map(|Id(direction)| direction == DIRECTION_OUTPUT)
                             .unwrap_or(true)
                     }
-                    // The route's volume is a whole `Props` object nested
-                    // inside this one.
-                    Ok(Route::Props) if value.type_() == Type::Object => {
-                        let nested = RawPodOwned::wrap(value.data().to_vec());
-                        if let Ok(nested) = nested {
-                            crate::audio::props::decode(&nested).apply(&mut volume);
-                        }
-                    }
                     _ => {}
                 }
             }
@@ -83,7 +96,6 @@ pub fn decode(pod: &RawPodOwned) -> Option<Port> {
         index: index?,
         device: device?,
         output,
-        volume,
     })
 }
 
@@ -96,18 +108,8 @@ pub fn set(device: &Device, port: Port, change: PropsUpdate) -> std::io::Result<
     // `RawPodOwned` re-encodes verbatim.
     let mut scratch = [0u8; SCRATCH];
     let encoded = Builder::new(&mut scratch)
-        .push_object(ObjectType::Props, ParamType::Props, |mut props| {
-            if let Some(gain) = change.gain {
-                props = props.push_property(
-                    Prop::ChannelVolumes,
-                    PropertyFlags::empty(),
-                    vec![gain; super::props::CHANNELS],
-                );
-            }
-            if let Some(muted) = change.muted {
-                props = props.push_property(Prop::Mute, PropertyFlags::empty(), muted);
-            }
-            props
+        .push_object(ObjectType::Props, ParamType::Props, |props| {
+            change.write(props)
         })
         .build()
         .map_err(|e| std::io::Error::other(format!("could not build route props: {e:?}")))?;
@@ -143,5 +145,22 @@ mod tests {
     fn route_direction_matches_port_side() {
         assert_eq!(direction(true), Id(DIRECTION_OUTPUT));
         assert_eq!(direction(false), Id(DIRECTION_INPUT));
+    }
+
+    #[test]
+    fn plugging_in_headphones_replaces_the_speaker_port() {
+        let port = |index, output| Port {
+            index,
+            device: 0,
+            output,
+        };
+        let (speaker, headphones, microphone) = (port(3, true), port(4, true), port(1, false));
+        let mut routes = Routes::default();
+        for active in [speaker, microphone, headphones] {
+            routes.follow(active);
+        }
+        assert_eq!(routes.active(0, true), Some(headphones));
+        assert_eq!(routes.active(0, false), Some(microphone));
+        assert_eq!(routes.active(1, true), None);
     }
 }

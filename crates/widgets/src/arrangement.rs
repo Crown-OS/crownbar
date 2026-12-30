@@ -189,6 +189,29 @@ mod tests {
     }
 
     #[test]
+    fn live_chips_keep_an_explicit_sharing_indicator_in_its_slot() {
+        let arrangement = Arrangement {
+            left: vec![ALWAYS.into()],
+            center: vec![LIVE.into()],
+            right: vec!["clock".into()],
+        };
+        let registry = WidgetRegistry::arranged(&arrangement, Some("fixture"));
+        let placed = layout(&registry);
+        assert_eq!(placed.len(), MAX_CHIPS + 2);
+        assert_eq!(placed[0], (WidgetSlot::Left, ALWAYS.to_owned()));
+        assert_eq!(placed.iter().filter(|(_, name)| name == ALWAYS).count(), 1);
+        assert!(
+            placed[1..=MAX_CHIPS]
+                .iter()
+                .all(|(slot, _)| *slot == WidgetSlot::Center)
+        );
+        assert_eq!(
+            placed.last(),
+            Some(&(WidgetSlot::Right, "clock".to_owned()))
+        );
+    }
+
+    #[test]
     fn every_built_in_answers_to_its_own_name() {
         for name in BarSettings::default()
             .left

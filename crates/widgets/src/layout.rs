@@ -7,7 +7,10 @@
 
 use std::sync::Arc;
 
-use crate::{BarWidget, Icon, animation::Spring};
+use crate::{
+    BarWidget, Icon,
+    animation::{FrameStep, Spring},
+};
 use crownbar_integrations::{
     Services,
     workspace_mode::{ModeRequest, WorkspaceMode, WorkspaceModeState},
@@ -82,11 +85,11 @@ impl BarWidget for LayoutWidget {
         false
     }
 
-    fn tick_animation(&mut self, dt: f32) -> bool {
+    fn tick_animation(&mut self, frame: FrameStep) -> bool {
         if self.morph.at_rest() {
             return false;
         }
-        self.morph.step(dt);
+        self.morph.step(frame.spring_secs());
         !self.morph.at_rest()
     }
 }

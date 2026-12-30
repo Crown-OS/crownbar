@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::{
     AfterAction, BarWidget, Icon, OrbMood, PopupAction, PopupSpec,
+    animation::FrameStep,
     popup::{Header, PanelBuilder, Row},
 };
 use crownbar_integrations::{
@@ -96,15 +97,20 @@ impl BarWidget for AssistantWidget {
         self.active().then_some(Accent::Violet)
     }
 
-    fn tick_animation(&mut self, dt: f32) -> bool {
+    fn tick_animation(&mut self, frame: FrameStep) -> bool {
         let target = if self.active() {
             (self.snapshot.level * LEVEL_GAIN).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        self.level += (target - self.level) * (dt * LEVEL_FOLLOW).min(1.0);
+        if !frame.allows_motion() {
+            (self.level, self.phase) = (target, 0.0);
+            return false;
+        }
+        let elapsed = frame.elapsed_secs();
+        self.level += (target - self.level) * (elapsed * LEVEL_FOLLOW).min(1.0);
         if self.active() {
-            self.phase = (self.phase + dt).rem_euclid(1_000.0);
+            self.phase = (self.phase + elapsed).rem_euclid(1_000.0);
             return true;
         }
         if self.level > 0.005 || self.phase != 0.0 {
@@ -188,6 +194,8 @@ impl BarWidget for AssistantWidget {
 
 #[cfg(test)]
 mod tests {
+    use crownui::prelude::MotionPolicy;
+
     use super::*;
 
     fn showing(snapshot: AssistantSnapshot) -> AssistantWidget {
@@ -231,5 +239,26 @@ mod tests {
     #[test]
     fn a_panel_never_built_is_stale() {
         assert!(AssistantWidget::new().panel_stale());
+    }
+
+    #[test]
+    fn a_working_orb_turns_at_its_own_pace_whatever_the_policy() {
+        for policy in [MotionPolicy::Snappy, MotionPolicy::Smooth] {
+            let mut widget = showing(listening());
+            assert!(widget.tick_animation(FrameStep::new(0.1, policy)));
+            assert_eq!(widget.phase, 0.1);
+        }
+    }
+
+    #[test]
+    fn without_motion_the_orb_shows_the_level_and_asks_for_no_frames() {
+        let level = 0.1;
+        let mut widget = showing(AssistantSnapshot {
+            level,
+            ..listening()
+        });
+        widget.tick_animation(FrameStep::new(0.1, MotionPolicy::Standard));
+        assert!(!widget.tick_animation(FrameStep::new(0.1, MotionPolicy::None)));
+        assert_eq!((widget.level, widget.phase), (level * LEVEL_GAIN, 0.0));
     }
 }

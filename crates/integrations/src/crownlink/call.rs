@@ -15,6 +15,10 @@ use crate::util::epoch::instant_at;
 /// `+44 7700 900123` and `07700900123` are one caller.
 const NUMBER_TAIL: usize = 9;
 
+/// How the ids of the hands-free link's calls begin: they are D-Bus paths. The
+/// phone's own ids are not.
+const HANDS_FREE_ID: char = '/';
+
 /// A call that has been answered. A ringing call is crownotify's to show.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PhoneCall {
@@ -52,6 +56,14 @@ impl PhoneCall {
         self.ids.iter().any(|id| **id == *info.call_id) || same_line(&self.number, &info.number)
     }
 
+    /// Whether `listed`, every call the phone itself reports, shows that this
+    /// one ended. Only the hands-free link can say that of its own calls.
+    fn is_over(&self, listed: &[CallInfo]) -> bool {
+        self.ids.iter().all(|id| {
+            !id.starts_with(HANDS_FREE_ID) && !listed.iter().any(|info| *info.call_id == **id)
+        })
+    }
+
     fn merge(&mut self, info: &CallInfo) {
         if !self.ids.iter().any(|id| **id == *info.call_id) {
             self.ids.push(Arc::from(info.call_id.as_str()));
@@ -75,6 +87,17 @@ pub(super) fn follow(call: &mut Option<PhoneCall>, info: &CallInfo, now: Instant
         Some(_) if info.status != CallStatus::Active => {}
         _ if ongoing => *call = Some(PhoneCall::new(info, now)),
         _ => {}
+    }
+}
+
+/// The call a device is in once `listed` is known to be every call the phone
+/// itself reports, however many events before it were lost.
+pub(super) fn settle(call: &mut Option<PhoneCall>, listed: &[CallInfo], now: Instant) {
+    if call.as_ref().is_some_and(|held| held.is_over(listed)) {
+        *call = None;
+    }
+    for info in listed {
+        follow(call, info, now);
     }
 }
 
@@ -158,5 +181,21 @@ mod tests {
         follow(&mut call, &info("a", "111111111", CallStatus::Active), now);
         follow(&mut call, &info("b", "222222222", CallStatus::Active), now);
         assert_eq!(call.as_ref().map(PhoneCall::id), Some("b"));
+    }
+
+    #[test]
+    fn a_call_missing_from_the_phones_list_is_over_unless_hands_free_holds_it() {
+        let now = Instant::now();
+        let active = |id: &str| info(id, "123", CallStatus::Active);
+        let mut call = None;
+        follow(&mut call, &active("llts-7"), now);
+        settle(&mut call, &[active("llts-7")], now);
+        assert_eq!(call.as_ref().map(PhoneCall::id), Some("llts-7"));
+        settle(&mut call, &[], now);
+        assert_eq!(call, None);
+
+        follow(&mut call, &active("/org/ofono/call1"), now);
+        settle(&mut call, &[], now);
+        assert_eq!(call.as_ref().map(PhoneCall::id), Some("/org/ofono/call1"));
     }
 }

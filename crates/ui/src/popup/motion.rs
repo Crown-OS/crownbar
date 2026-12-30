@@ -228,8 +228,8 @@ impl PanelMotion {
         retarget(&mut self.edges, resting);
     }
 
-    /// Moves every spring `dt` seconds on. Returns whether any is still in
-    /// flight.
+    /// Moves every spring `dt` seconds on, and lands them all when `dt` is
+    /// infinite. Returns whether any is still in flight.
     pub fn step(&mut self, dt: f32) -> bool {
         let growing = self.growth_delay > 0.0;
         let sizing = if growing && dt >= self.growth_delay {
@@ -754,5 +754,21 @@ mod tests {
         }
         dropped.step(25.0 * FRAME);
         assert!(largest_edge_move(bounds(&smooth), bounds(&dropped)) < 0.5);
+    }
+
+    #[test]
+    fn without_motion_the_panel_opens_and_closes_in_one_frame() {
+        let still = f32::INFINITY;
+        let mut motion = opened();
+        motion.step(FRAME);
+        motion.step(still);
+        assert!(!motion.step(still));
+        let open = motion.frame(Opening::Down);
+        assert_eq!((open.alpha, open.rows, open.glass), (1.0, 1.0, 1.0));
+        assert_eq!(open.bounds, open.resting);
+
+        motion.close();
+        motion.step(still);
+        assert!(motion.invisible());
     }
 }

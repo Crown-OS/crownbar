@@ -6,7 +6,10 @@
 
 use std::sync::Arc;
 
-use crate::{BarWidget, Icon, animation::Spring};
+use crate::{
+    BarWidget, Icon,
+    animation::{FrameStep, Spring},
+};
 use crownbar_integrations::{
     Services,
     notifications::{NotificationsCommand, NotificationsState},
@@ -80,11 +83,11 @@ impl BarWidget for NotificationsWidget {
         false
     }
 
-    fn tick_animation(&mut self, dt: f32) -> bool {
+    fn tick_animation(&mut self, frame: FrameStep) -> bool {
         let mut alive = false;
         for spring in [&mut self.open, &mut self.silenced] {
             if !spring.at_rest() {
-                spring.step(dt);
+                spring.step(frame.spring_secs());
                 alive |= !spring.at_rest();
             }
         }

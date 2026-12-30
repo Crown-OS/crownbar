@@ -41,20 +41,7 @@ pub struct Display {
     pub level: f32,
 }
 
-/// The top of the protocol's perceptual scale.
-const PROTOCOL_MAXIMUM: u32 = 10_000;
-
-/// The slider position for a level on the protocol's perceptual scale. Both
-/// scales are perceptual, so no curve is applied.
-pub fn slider_level(protocol_level: u32) -> f32 {
-    protocol_level.min(PROTOCOL_MAXIMUM) as f32 / PROTOCOL_MAXIMUM as f32
-}
-
-/// The protocol level for a slider position, never above the protocol's
-/// maximum.
-pub fn protocol_level(slider_level: f32) -> u32 {
-    (slider_level.clamp(0.0, 1.0) * PROTOCOL_MAXIMUM as f32).round() as u32
-}
+pub use crownos_actions_core::display::{protocol_level, slider_level};
 
 #[cfg(test)]
 mod tests {
@@ -69,7 +56,10 @@ mod tests {
 
     #[test]
     fn a_slider_out_of_range_never_asks_for_an_invalid_level() {
-        assert_eq!(protocol_level(1.7), PROTOCOL_MAXIMUM);
+        assert_eq!(
+            protocol_level(1.7),
+            crownos_actions_core::display::FULL_LEVEL
+        );
         assert_eq!(protocol_level(-0.2), 0);
         assert_eq!(protocol_level(f32::NAN), 0);
         assert_eq!(slider_level(u32::MAX), 1.0);

@@ -10,10 +10,10 @@
 
 use std::time::Duration;
 
-use crownui::prelude::Cx;
+use crownui::prelude::{Cx, Styled, View, component, keyed};
 
-use crate::{popup, state::Bar};
-use crownbar_widgets::WidgetMask;
+use crate::{pill::nothing, popup, state::Bar};
+use crownbar_widgets::{WidgetMask, animation::FrameStep};
 
 /// Starts the springs of the widgets in `widgets` and keeps frames coming
 /// until they and the panel come to rest. With no widgets and no panel up
@@ -36,22 +36,39 @@ pub fn animate(cx: &mut Cx, bar: Bar, widgets: WidgetMask) {
     }
 }
 
+/// An invisible view that is built again when the user turns motion off or on.
+/// Its build steps every widget once: a sweep that stood still starts again.
+pub fn motion_wakeup(bar: Bar) -> impl View {
+    component(move |cx| {
+        let policy = cx.motion_policy();
+        keyed(
+            move |runtime| policy.get(runtime).allows_motion(),
+            move |cx, _| {
+                animate(cx, bar, WidgetMask::MAX);
+                nothing()
+            },
+        )
+        .display_none()
+    })
+}
+
 fn frame(cx: &mut Cx, bar: Bar, now: Duration) {
-    let (active, dt) = bar.clock.update(cx, |clock| {
+    let (active, elapsed) = bar.clock.update(cx, |clock| {
         clock.scheduled = false;
-        let dt = now.saturating_sub(clock.last.replace(now).unwrap_or(now));
-        (std::mem::take(&mut clock.active), dt.as_secs_f32())
+        let elapsed = now.saturating_sub(clock.last.replace(now).unwrap_or(now));
+        (std::mem::take(&mut clock.active), elapsed.as_secs_f32())
     });
+    let step = FrameStep::new(elapsed, cx.motion_policy().get(cx));
     let moving = if active == 0 {
         0
     } else {
         let moving = bar
             .state
-            .update(cx, |state| state.widgets.step_animations(active, dt));
+            .update(cx, |state| state.widgets.step_animations(active, step));
         bar.touch(cx, active);
         moving
     };
-    let panel_moving = popup::step(cx, bar, dt);
+    let panel_moving = popup::step(cx, bar, step);
     if moving != 0 || panel_moving {
         animate(cx, bar, moving);
     } else {
