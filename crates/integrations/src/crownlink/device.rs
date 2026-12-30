@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
-use crownlink_linux::ipc::proto::{
-    Battery, DeviceClass, DeviceId, DeviceInfo, Feature, FeatureSet,
+use crownlink_linux::{
+    client::DeviceStatus,
+    ipc::proto::{Battery, DeviceClass, DeviceId, Feature, FeatureSet},
 };
 
 use crate::crownlink::{PhoneActivity, PhoneCall, Stream};
@@ -27,13 +28,14 @@ pub struct PhoneDevice {
 }
 
 impl PhoneDevice {
-    pub(super) fn new(info: DeviceInfo) -> Self {
+    pub(super) fn new(status: &DeviceStatus) -> Self {
+        let info = status.info();
         Self {
             id: info.id,
-            name: Arc::from(info.name),
+            name: Arc::from(info.name.as_str()),
             class: info.class,
             battery: info.battery,
-            hotspot: None,
+            hotspot: status.hotspot(),
             allowed: info.features,
             active: info.active,
             call: None,
@@ -41,17 +43,21 @@ impl PhoneDevice {
         }
     }
 
-    /// The listing's word on everything it carries; what only events carry —
-    /// the hotspot, the call and the activities — is kept, unless the device
-    /// no longer shares its activities.
-    pub(super) fn refresh(&mut self, info: DeviceInfo) {
+    /// Everything crownlink says about the device now, keeping the call and
+    /// the activities unless the device no longer shares them.
+    pub(super) fn refresh(&mut self, status: &DeviceStatus) {
+        let info = status.info();
         if *self.name != *info.name {
-            self.name = Arc::from(info.name);
+            self.name = Arc::from(info.name.as_str());
         }
         self.class = info.class;
-        self.battery = info.battery.or(self.battery);
+        self.battery = info.battery;
+        self.hotspot = status.hotspot();
         self.allowed = info.features;
         self.active = info.active;
+        if !self.allows(Feature::Calls) {
+            self.call = None;
+        }
         if !self.allows(Feature::LiveActivities) {
             self.activities.clear();
         }
@@ -70,12 +76,5 @@ impl PhoneDevice {
         Stream::ALL
             .into_iter()
             .filter(|stream| self.is_streaming(*stream))
-    }
-
-    pub(super) fn set_active(&mut self, feature: Feature, active: bool) {
-        self.active = match active {
-            true => self.active.with(feature),
-            false => self.active.without(feature),
-        };
     }
 }
