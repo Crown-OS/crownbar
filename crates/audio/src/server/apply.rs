@@ -50,6 +50,9 @@ pub fn apply(command: AudioCommand, tracked: &Bound, publish: &Publisher) -> App
     // back a moment later; `confirm` puts the old value back if it does not.
     let mut volume = before;
     change.apply(&mut volume);
+    if let Some(node) = tracked.lock().nodes.get_mut(&id) {
+        node.pending = Some(volume);
+    }
     publish.edit(|state| state.set_volume(id, volume));
     Ok(())
 }

@@ -45,7 +45,7 @@ pub fn watch(registry: &Registry, tracked: &Bound, publish: &Arc<Publisher>) {
                     let Some(node) = bound.downcast::<Node>() else { return };
                     let id = properties.get_u64("object.serial").unwrap_or(global.into());
                     follow_node(&node, id, tracked, publish);
-                    tracked.lock().nodes.insert(id, TrackedNode { global, node, confirmed: Volume::default() });
+                    tracked.lock().nodes.insert(id, TrackedNode { global, node, confirmed: Volume::default(), pending: None });
                     let properties = properties.clone();
                     publish.edit(|state| {
                         match role {
@@ -120,13 +120,16 @@ fn follow_node(node: &Node, id: NodeId, tracked: &Bound, publish: &Arc<Publisher
             let Some(node) = guard.nodes.get_mut(&id) else { return };
             update.apply(&mut node.confirmed);
             let confirmed = node.confirmed;
+            if node.pending == Some(confirmed) {
+                node.pending = None;
+            }
             drop(guard);
             publish.edit(|state| state.set_volume(id, confirmed));
         }),
     });
     node.proxy().add_listener(ProxyEvents {
         error: some_closure!([^(tracked, publish)] _seq, _res, message, {
-            let confirmed = tracked.lock().nodes.get(&id).map(|node| node.confirmed);
+            let confirmed = tracked.lock().nodes.get_mut(&id).and_then(|node| node.pending.take().map(|_| node.confirmed));
             if let Some(confirmed) = confirmed {
                 revert(publish, &[(id, confirmed)], CommandFailure::Refused(message.into()));
             }
@@ -157,12 +160,14 @@ fn follow_routes(device: &PwDevice, card: CardId, tracked: &Bound, publish: &Arc
     device.proxy().add_listener(ProxyEvents {
         error: some_closure!([^(tracked, publish)] _seq, _res, message, {
             let state = publish.read();
-            let guard = tracked.lock();
+            let mut guard = tracked.lock();
             let nodes: Vec<_> = state
                 .devices()
                 .filter(|(device, _)| device.card == Some(card))
                 .filter_map(|(device, _)| {
-                    Some((device.id, guard.nodes.get(&device.id)?.confirmed))
+                    let node = guard.nodes.get_mut(&device.id)?;
+                    node.pending.take()?;
+                    Some((device.id, node.confirmed))
                 })
                 .collect();
             drop(guard);

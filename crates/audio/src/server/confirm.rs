@@ -11,7 +11,7 @@ use crate::{
 /// to none of the changes on show changes nothing.
 pub fn revert(publish: &Publisher, nodes: &[(NodeId, Volume)], failure: CommandFailure) {
     publish.edit(|state| {
-        let mut reverted = false;
+        let mut reverted = !nodes.is_empty();
         for (id, confirmed) in nodes {
             reverted |= state.set_volume(*id, *confirmed);
         }
@@ -30,8 +30,8 @@ pub fn revert_unconfirmed(tracked: &Bound, publish: &Publisher) {
     let chosen = std::mem::take(&mut guard.chosen);
     let confirmed: Vec<_> = guard
         .nodes
-        .iter()
-        .map(|(id, node)| (*id, node.confirmed))
+        .iter_mut()
+        .filter_map(|(id, node)| node.pending.take().map(|_| (*id, node.confirmed)))
         .collect();
     drop(guard);
 

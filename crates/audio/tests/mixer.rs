@@ -86,7 +86,7 @@ fn set_level(name: &str, level: f32) -> AudioCommand {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "starts a private PipeWire and WirePlumber"]
 async fn volume_and_mute_go_both_ways() -> Outcome {
     let server = PrivateServer::start()?;
@@ -125,7 +125,7 @@ async fn volume_and_mute_go_both_ways() -> Outcome {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "starts a private PipeWire and WirePlumber"]
 async fn a_long_drag_ends_on_its_last_level() -> Outcome {
     let server = PrivateServer::start()?;
@@ -149,7 +149,7 @@ async fn a_long_drag_ends_on_its_last_level() -> Outcome {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "starts a private PipeWire and WirePlumber"]
 async fn a_chosen_default_is_what_the_session_manager_resolves() -> Outcome {
     let mut server = PrivateServer::start()?;
@@ -206,7 +206,7 @@ async fn a_chosen_default_is_what_the_session_manager_resolves() -> Outcome {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "starts a private PipeWire and WirePlumber"]
 async fn a_level_for_an_unplugged_device_reaches_no_other() -> Outcome {
     const DOCK: &str = "test-dock";
@@ -256,6 +256,11 @@ async fn a_level_for_an_unplugged_device_reaches_no_other() -> Outcome {
             muted: true,
         },
     ] {
+        mixer.commands.send(set_level(SPEAKERS, 1.0))?;
+        until(&mut mixer, "the previous failure cleared", |state| {
+            state.failure.is_none()
+        })
+        .await?;
         mixer.commands.send(stale)?;
         until(&mut mixer, "a report that the device is gone", |state| {
             state.failure == Some(CommandFailure::TargetGone)
@@ -276,7 +281,7 @@ async fn a_level_for_an_unplugged_device_reaches_no_other() -> Outcome {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "starts a private PipeWire and WirePlumber"]
 async fn a_refused_level_goes_back_to_the_real_one() -> Outcome {
     let server = PrivateServer::start()?;
@@ -305,7 +310,7 @@ async fn a_refused_level_goes_back_to_the_real_one() -> Outcome {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "starts a private PipeWire and WirePlumber"]
 async fn a_server_restart_reconnects_and_applies_nothing_old() -> Outcome {
     let mut server = PrivateServer::start()?;
@@ -337,7 +342,7 @@ async fn a_server_restart_reconnects_and_applies_nothing_old() -> Outcome {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "starts a private PipeWire and WirePlumber"]
 async fn named_actions_reach_a_second_mixer_and_reject_inputs() -> Outcome {
     use crownos_audio::{OutputError, OutputReply, OutputRequest};

@@ -70,8 +70,13 @@ impl CommandReceiver {
     /// Everything that waits, once there is anything. `None` when the app has
     /// dropped its last sender.
     pub async fn next_batch(&mut self) -> Option<Vec<AudioCommand>> {
-        self.bell.recv().await?;
-        Some(std::mem::take(&mut *lock(&self.waiting)))
+        loop {
+            self.bell.recv().await?;
+            let batch = std::mem::take(&mut *lock(&self.waiting));
+            if !batch.is_empty() {
+                return Some(batch);
+            }
+        }
     }
 }
 
@@ -90,6 +95,14 @@ mod tests {
             assert_eq!(sender.send(command), Ok(()));
         }
         std::mem::take(&mut *lock(&receiver.waiting))
+    }
+
+    #[tokio::test]
+    async fn an_extra_wakeup_does_not_publish_an_empty_batch() {
+        let (sender, mut receiver) = channel();
+        assert!(sender.bell.try_send(()).is_ok());
+        drop(sender);
+        assert_eq!(receiver.next_batch().await, None);
     }
 
     #[test]

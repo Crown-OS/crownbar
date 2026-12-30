@@ -35,30 +35,32 @@ impl PrivateServer {
 
     /// Starts both daemons, again after [`stop`](Self::stop).
     pub fn resume(&mut self) -> io::Result<()> {
-        let pipewire = self
-            .command("pipewire")
-            .arg("--config")
-            .arg(self.folder.join("pipewire.conf"))
-            .spawn()?;
-        let deadline = Instant::now() + Duration::from_secs(5);
-        self.daemons.push(pipewire);
-        while !self.socket().exists() {
-            if let Some(child) = self.daemons.last_mut()
-                && let Some(status) = child.try_wait()?
-            {
-                return Err(io::Error::other(format!(
-                    "private PipeWire exited with {status}"
-                )));
+        tokio::task::block_in_place(|| {
+            let pipewire = self
+                .command("pipewire")
+                .arg("--config")
+                .arg(self.folder.join("pipewire.conf"))
+                .spawn()?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            self.daemons.push(pipewire);
+            while !self.socket().exists() {
+                if let Some(child) = self.daemons.last_mut()
+                    && let Some(status) = child.try_wait()?
+                {
+                    return Err(io::Error::other(format!(
+                        "private PipeWire exited with {status}"
+                    )));
+                }
+                if Instant::now() >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "private PipeWire startup",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(5));
             }
-            if Instant::now() >= deadline {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "private PipeWire startup",
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        self.start_session_manager()
+            self.start_session_manager()
+        })
     }
 
     /// WirePlumber with its policy only: it opens no sound card, no Bluetooth
@@ -82,11 +84,13 @@ impl PrivateServer {
     }
 
     fn stop_daemons_after(&mut self, kept: usize) -> io::Result<()> {
-        for mut daemon in self.daemons.drain(kept..).rev() {
-            daemon.kill()?;
-            daemon.wait()?;
-        }
-        Ok(())
+        tokio::task::block_in_place(|| {
+            for mut daemon in self.daemons.drain(kept..).rev() {
+                daemon.kill()?;
+                daemon.wait()?;
+            }
+            Ok(())
+        })
     }
 
     pub fn socket(&self) -> PathBuf {
@@ -95,12 +99,17 @@ impl PrivateServer {
 
     /// Runs a PipeWire tool against this server, and returns what it printed.
     pub fn tool(&self, program: &str, arguments: &[&str]) -> io::Result<String> {
-        let Output { stdout, .. } = self
-            .command(program)
-            .stdout(Stdio::piped())
-            .args(arguments)
-            .output()?;
-        Ok(String::from_utf8_lossy(&stdout).into_owned())
+        tokio::task::block_in_place(|| {
+            let Output { stdout, status, .. } = self
+                .command(program)
+                .stdout(Stdio::piped())
+                .args(arguments)
+                .output()?;
+            if !status.success() {
+                return Err(io::Error::other(format!("{program} exited with {status}")));
+            }
+            Ok(String::from_utf8_lossy(&stdout).into_owned())
+        })
     }
 
     /// The id that PipeWire tools address the node or client with this property

@@ -32,6 +32,7 @@ pub struct TrackedNode {
     /// The volume as the server last reported it, which a refused change goes
     /// back to.
     pub confirmed: Volume,
+    pub pending: Option<Volume>,
 }
 
 impl Tracked {
