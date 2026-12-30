@@ -622,6 +622,7 @@ dependencies = [
  "chrono",
  "clap",
  "crownlink-linux",
+ "crownos-actions-core",
  "crownos-computer-use-protocol",
  "crownos-config",
  "crownos-ipc",
@@ -701,6 +702,14 @@ dependencies = [
 [[package]]
 name = "crownlink-linux"
 version = "0.1.1"
+dependencies = [
+ "crownos-ipc",
+ "serde",
+]
+
+[[package]]
+name = "crownos-actions-core"
+version = "0.1.0"
 dependencies = [
  "crownos-ipc",
  "serde",

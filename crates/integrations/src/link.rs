@@ -2,6 +2,8 @@
 
 use std::process::Child;
 
+use crownos_actions_core::settings::{OPEN_PAGE, Page};
+
 use crate::util::cmd;
 
 /// Where in the settings app to land.
@@ -17,16 +19,13 @@ pub enum SettingsPane {
 }
 
 impl SettingsPane {
-    /// The pane's name, which is both the deep-link path and the argument
-    /// crownsettings takes.
-    fn slug(self) -> Option<&'static str> {
+    fn page(self) -> Option<Page> {
         Some(match self {
-            Self::Sound => "sound",
-            Self::SoundInput => "sound",
-            Self::Bluetooth => "bluetooth",
-            Self::Network => "network",
-            Self::Display => "display",
-            Self::Battery => "battery",
+            Self::Sound | Self::SoundInput => Page::Sound,
+            Self::Bluetooth => Page::Bluetooth,
+            Self::Network => Page::Network,
+            Self::Display => Page::Display,
+            Self::Battery => Page::Battery,
             Self::DateTime => return None,
         })
     }
@@ -49,8 +48,6 @@ impl SettingsPane {
     }
 }
 
-const SETTINGS: &str = "crownsettings";
-
 /// Open `pane` from a thread of its own, which looks the application up,
 /// starts it and reaps it once it exits: the `PATH` walk and the fork stay off
 /// the frame, and no settings window is left behind as a zombie.
@@ -58,9 +55,11 @@ pub fn open(pane: SettingsPane) {
     let launcher = std::thread::Builder::new()
         .name("crownbar-launch".into())
         .spawn(move || match launch(pane) {
-            Some(mut child) => {
-                let _ = child.wait();
-            }
+            Some(mut child) => match child.wait() {
+                Ok(status) if status.success() => {}
+                Ok(status) => log::warn!("{pane:?} settings exited with {status}"),
+                Err(error) => log::warn!("lost the result for {pane:?} settings: {error}"),
+            },
             None => log::info!("no {pane:?} settings application installed"),
         });
     if let Err(error) = launcher {
@@ -69,8 +68,8 @@ pub fn open(pane: SettingsPane) {
 }
 
 fn launch(pane: SettingsPane) -> Option<Child> {
-    pane.slug()
-        .and_then(|slug| cmd::spawn(SETTINGS, &[slug]))
+    pane.page()
+        .and_then(|page| cmd::spawn(OPEN_PAGE.application, &[page.slug()]))
         .or_else(|| cmd::launch_first(pane.fallbacks()))
 }
 
@@ -81,7 +80,7 @@ mod tests {
     #[test]
     fn native_routes_match_installed_settings_pages() {
         use SettingsPane::*;
-        assert_eq!(SETTINGS, "crownsettings");
+        assert_eq!(OPEN_PAGE.application, "crownsettings");
         for (pane, page) in [
             (Sound, "sound"),
             (SoundInput, "sound"),
@@ -90,9 +89,9 @@ mod tests {
             (Display, "display"),
             (Battery, "battery"),
         ] {
-            assert_eq!(pane.slug(), Some(page));
+            assert_eq!(pane.page().map(Page::slug), Some(page));
         }
-        assert_eq!(DateTime.slug(), None);
+        assert_eq!(DateTime.page(), None);
         assert!(!DateTime.fallbacks().is_empty());
     }
 }

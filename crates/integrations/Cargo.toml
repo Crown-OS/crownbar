@@ -8,6 +8,7 @@ edition.workspace = true
 cli = ["dep:clap"]
 
 [dependencies]
+crownos-actions-core = { path = "../../../crownos-actions/crates/core" }
 # `tokio` gives the notification service an AsyncClient on the runtime the
 # other services already share, rather than a thread of its own.
 crownos-ipc = { workspace = true, features = ["tokio"] }
