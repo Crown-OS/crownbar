@@ -1,10 +1,4 @@
-//! Handing a subject off to the settings app.
-//!
-//! One function instead of the five near-identical `open_settings()` copies
-//! the `util` modules each carried. The deep link comes first so that
-//! crownsettings can focus an already-running window rather than starting a
-//! second one; the direct invocation and the third-party fallbacks are what
-//! answer until it ships.
+//! Open the requested page without blocking the bar.
 
 use std::process::Child;
 
@@ -25,16 +19,16 @@ pub enum SettingsPane {
 impl SettingsPane {
     /// The pane's name, which is both the deep-link path and the argument
     /// crownsettings takes.
-    fn slug(self) -> &'static str {
-        match self {
+    fn slug(self) -> Option<&'static str> {
+        Some(match self {
             Self::Sound => "sound",
-            Self::SoundInput => "sound/input",
+            Self::SoundInput => "sound",
             Self::Bluetooth => "bluetooth",
             Self::Network => "network",
             Self::Display => "display",
             Self::Battery => "battery",
-            Self::DateTime => "date-time",
-        }
+            Self::DateTime => return None,
+        })
     }
 
     /// What to try when crownsettings is not installed. Ordered by how close
@@ -55,8 +49,7 @@ impl SettingsPane {
     }
 }
 
-const LINKER: &str = "hyprlink";
-const SETTINGS: &str = "crownos-settings";
+const SETTINGS: &str = "crownsettings";
 
 /// Open `pane` from a thread of its own, which looks the application up,
 /// starts it and reaps it once it exits: the `PATH` walk and the fork stay off
@@ -76,10 +69,30 @@ pub fn open(pane: SettingsPane) {
 }
 
 fn launch(pane: SettingsPane) -> Option<Child> {
-    let uri = format!("crown://settings/{}", pane.slug());
-    cmd::exists(LINKER)
-        .then(|| cmd::spawn(LINKER, &[&uri]))
-        .flatten()
-        .or_else(|| cmd::spawn(SETTINGS, &[pane.slug()]))
+    pane.slug()
+        .and_then(|slug| cmd::spawn(SETTINGS, &[slug]))
         .or_else(|| cmd::launch_first(pane.fallbacks()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_routes_match_installed_settings_pages() {
+        use SettingsPane::*;
+        assert_eq!(SETTINGS, "crownsettings");
+        for (pane, page) in [
+            (Sound, "sound"),
+            (SoundInput, "sound"),
+            (Bluetooth, "bluetooth"),
+            (Network, "network"),
+            (Display, "display"),
+            (Battery, "battery"),
+        ] {
+            assert_eq!(pane.slug(), Some(page));
+        }
+        assert_eq!(DateTime.slug(), None);
+        assert!(!DateTime.fallbacks().is_empty());
+    }
 }
