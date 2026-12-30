@@ -336,3 +336,49 @@ async fn a_server_restart_reconnects_and_applies_nothing_old() -> Outcome {
     .await?;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "starts a private PipeWire and WirePlumber"]
+async fn named_actions_reach_a_second_mixer_and_reject_inputs() -> Outcome {
+    use crownos_audio::{OutputError, OutputReply, OutputRequest};
+
+    let server = PrivateServer::start()?;
+    let mut settings = mixer(&server);
+    settled(&mut settings).await?;
+    let mut bar = mixer(&server);
+    settled(&mut bar).await?;
+    let name = HEADPHONES;
+    assert_eq!(
+        settings.request_output(OutputRequest::SetMuted {
+            name: MICROPHONE,
+            muted: true
+        }),
+        Err(OutputError::Missing)
+    );
+    assert_eq!(
+        settings.request_output(OutputRequest::SetVolume { name, percent: 151 }),
+        Err(OutputError::InvalidVolume)
+    );
+    assert_eq!(
+        settings.request_output(OutputRequest::SetVolume { name, percent: 37 })?,
+        OutputReply::Accepted
+    );
+    until(&mut bar, "volume at the other client", |state| {
+        level_is(state, name, 0.37)
+    })
+    .await?;
+    assert_eq!(
+        bar.request_output(OutputRequest::SetMuted { name, muted: true })?,
+        OutputReply::Accepted
+    );
+    until(&mut settings, "mute at the other client", |state| {
+        device(state, name).is_some_and(|device| device.volume.muted)
+    })
+    .await?;
+    assert!(matches!(
+        settings.request_output(OutputRequest::Get { name })?,
+        OutputReply::Reading(volume) if volume.muted && (volume.level - 0.37).abs() < 0.005
+    ));
+    assert_eq!(read_elsewhere(&server, name)?, "Volume: 0.37 [MUTED]");
+    Ok(())
+}

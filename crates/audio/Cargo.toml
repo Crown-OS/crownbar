@@ -5,6 +5,7 @@ edition.workspace = true
 description = "The PipeWire mixer that crownbar and Settings share: devices, volume, mute and defaults. No UI and no audio capture."
 
 [dependencies]
+crownos-actions-core = { path = "../../../crownos-actions/crates/core" }
 log.workspace = true
 pipewire-native = "0.1.4"
 pipewire-native-spa = "0.1.4"

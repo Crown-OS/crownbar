@@ -15,6 +15,7 @@
 //! in time, the state goes back to what PipeWire last reported and
 //! [`AudioState::failure`] says why.
 
+mod actions;
 mod command;
 mod device;
 mod error;
@@ -29,6 +30,7 @@ mod server;
 mod state;
 mod utils;
 
+pub use actions::{OutputError, OutputReply, OutputRequest};
 pub use command::AudioCommand;
 pub use device::{Device, DeviceKind, MAX_LEVEL, NodeId, Role, Stream, Volume};
 pub use error::{CommandFailure, ConnectError};
