@@ -11,6 +11,8 @@ mod protocol;
 
 use std::sync::Arc;
 
+use crownos_actions_core::display::GetBrightness;
+
 pub use display::{Control, Display, DisplayId};
 
 use crate::{
@@ -30,11 +32,13 @@ impl BrightnessState {
     /// The display of the bar on `output`, or the first display for a bar on
     /// an output with no name.
     pub fn for_output(&self, output: Option<&str>) -> Option<&Display> {
+        if !self.availability.usable() {
+            return None;
+        }
         match output {
-            Some(name) => self
-                .displays
-                .iter()
-                .find(|display| display.id.as_str() == name),
+            Some(output) => {
+                GetBrightness { output }.select(&self.displays, |display| display.id.as_str())
+            }
             None => self.displays.first(),
         }
     }
@@ -99,6 +103,7 @@ pub async fn run(backend: Backend<BrightnessState, BrightnessCommand>) {
 
 fn unavailable(publish: &Publisher<BrightnessState>, reason: &'static str) {
     publish.edit(|state| {
+        state.displays.clear();
         state.availability = Availability::Unavailable(Arc::from(reason));
         true
     });
@@ -115,6 +120,16 @@ mod tests {
             control: Control::Software,
             level,
         }
+    }
+
+    #[test]
+    fn a_lost_connection_cannot_supply_a_cached_level() {
+        let state = BrightnessState {
+            availability: Availability::Unavailable("offline".into()),
+            displays: vec![display("eDP-1", 0.4)],
+        };
+        assert!(state.for_output(Some("eDP-1")).is_none());
+        assert!(state.for_output(None).is_none());
     }
 
     #[test]
