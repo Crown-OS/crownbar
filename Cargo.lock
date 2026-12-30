@@ -623,6 +623,7 @@ dependencies = [
  "clap",
  "crownlink-linux",
  "crownos-actions-core",
+ "crownos-audio",
  "crownos-computer-use-protocol",
  "crownos-config",
  "crownos-ipc",
@@ -634,8 +635,6 @@ dependencies = [
  "futures-util",
  "log",
  "nmrs",
- "pipewire-native",
- "pipewire-native-spa",
  "reqwest",
  "rustix",
  "serde",
@@ -713,6 +712,18 @@ version = "0.1.0"
 dependencies = [
  "crownos-ipc",
  "serde",
+]
+
+[[package]]
+name = "crownos-audio"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "pipewire-native",
+ "pipewire-native-spa",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

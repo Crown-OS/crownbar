@@ -28,6 +28,8 @@ crownos-computer-use-protocol.workspace = true
 suja-proto.workspace = true
 # The night light is two keys of display.ron, which the compositor follows.
 crownos-config.workspace = true
+# The mixer that Settings uses too.
+crownos-audio.workspace = true
 
 anyhow.workspace = true
 chrono.workspace = true
@@ -46,8 +48,6 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 wayland-client = "0.31"
 rustix = { version = "1", features = ["fs", "event"] }
 bluer = { version = "0.17.4", features = ["bluetoothd", "full", "id", "rfcomm"] }
-pipewire-native = "0.1.4"
-pipewire-native-spa = "0.1.4"
 nmrs = "3.5"
 # The weather widget's two calls, and the only ones the bar makes. rustls
 # rather than native-tls so the bar carries no OpenSSL of its own.

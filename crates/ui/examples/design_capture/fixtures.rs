@@ -6,7 +6,7 @@ use chrono::{Days, Local};
 
 use crownbar_integrations::{
     Availability, Snapshots,
-    audio::{AudioState, Device, DeviceKind as AudioKind, Stream, Volume},
+    audio::{self, AudioState, Device, DeviceKind as AudioKind, Stream, Volume},
     battery::{BatteryState, Charge, ChargeStatus},
     bluetooth::{Address, BluetoothState, BtDevice, DeviceKind, RadioState, SignalLevel},
     brightness::{BrightnessState, Control, Display, DisplayId},
@@ -75,7 +75,7 @@ pub fn battery(level: f32, status: ChargeStatus, minutes: Option<u32>) -> Batter
     }
 }
 
-fn output(id: u32, name: &str, description: &str, kind: AudioKind, default: bool) -> Device {
+fn output(id: u64, name: &str, description: &str, kind: AudioKind, default: bool) -> Device {
     Device {
         id,
         name: name.into(),
@@ -93,7 +93,7 @@ fn output(id: u32, name: &str, description: &str, kind: AudioKind, default: bool
     }
 }
 
-fn stream(id: u32, app: &str, level: f32) -> Stream {
+fn stream(id: u64, app: &str, level: f32) -> Stream {
     Stream {
         id,
         app: app.into(),
@@ -109,7 +109,7 @@ fn stream(id: u32, app: &str, level: f32) -> Stream {
 
 fn audio() -> AudioState {
     let mut audio = AudioState::default();
-    audio.availability = Availability::Ready;
+    audio.availability = audio::Availability::Ready;
     audio.outputs = vec![
         output(
             41,

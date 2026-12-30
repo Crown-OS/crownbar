@@ -1,27 +1,34 @@
-//! Audio devices, volume and streams, over PipeWire.
-//!
-//! Fully event-driven: the registry announces devices and streams as they
-//! appear, and each node pushes its own `Props` whenever its volume or mute
-//! changes. Nothing here polls, and the volume slider is live rather than
-//! committing on release — a `set_param` costs a socket write, not a
-//! subprocess.
-
-mod backend;
-mod device;
-pub mod input;
-pub mod output;
-mod props;
-mod route;
-
 use std::sync::Arc;
 
-pub use device::{Device, DeviceKind, MAX_LEVEL, NodeId, Role, Stream, Volume};
+use pipewire_native::properties::Properties;
 
-use crate::{bus::Backend, status::Availability};
+use crate::{
+    CommandFailure,
+    device::{Device, NodeId, Role, Stream, Volume},
+};
+
+/// Whether there is a PipeWire server behind the state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Availability {
+    /// The first connection attempt is still in progress.
+    #[default]
+    Starting,
+    Ready,
+    /// The mixer connects again on its own.
+    Unavailable(Arc<str>),
+}
+
+impl Availability {
+    pub fn usable(&self) -> bool {
+        matches!(self, Self::Ready)
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioState {
     pub availability: Availability,
+    /// Why the last command had no effect, until the next command.
+    pub failure: Option<CommandFailure>,
     /// Default first, then by route priority, then description.
     pub outputs: Vec<Device>,
     pub inputs: Vec<Device>,
@@ -34,60 +41,6 @@ pub struct AudioState {
     /// `node.name` of the session default, as the server resolved it.
     default_output: Option<String>,
     default_input: Option<String>,
-}
-
-#[derive(Clone, Debug)]
-pub enum AudioCommand {
-    /// Perceptual level ∈ [0, [`MAX_LEVEL`]].
-    SetOutputVolume(f32),
-    SetOutputMuted(bool),
-    SetInputVolume(f32),
-    SetInputMuted(bool),
-    /// Any device or stream by id, for a full mixer panel.
-    SetNodeVolume {
-        id: NodeId,
-        level: f32,
-    },
-    SetNodeMuted {
-        id: NodeId,
-        muted: bool,
-    },
-    /// By `node.name`: global ids are not stable across a server restart, and
-    /// the name is what the session manager persists.
-    SetDefaultOutput(String),
-    SetDefaultInput(String),
-}
-
-pub type Channel = crate::bus::Channel<AudioState, AudioCommand>;
-
-/// Start the PipeWire thread.
-///
-/// PipeWire's loop is not async and its lock blocks until the current
-/// iteration finishes, so it gets a thread of its own rather than a runtime
-/// worker, and reads the command pipe there directly.
-pub fn run(backend: Backend<AudioState, AudioCommand>, runtime: tokio::runtime::Handle) {
-    let Backend { publish, commands } = backend;
-    if let Err(e) = std::thread::Builder::new()
-        .name("crownbar-pw".into())
-        .spawn(move || backend::run(publish, commands, runtime))
-    {
-        log::warn!("could not start the pipewire thread: {e}");
-    }
-}
-
-impl AudioCommand {
-    /// Whether this makes `earlier` moot when it follows it directly: a drag
-    /// sends a level per pointer event, and only the newest is worth writing.
-    fn supersedes(&self, earlier: &Self) -> bool {
-        match (self, earlier) {
-            (Self::SetOutputVolume(_), Self::SetOutputVolume(_))
-            | (Self::SetInputVolume(_), Self::SetInputVolume(_)) => true,
-            (Self::SetNodeVolume { id, .. }, Self::SetNodeVolume { id: before, .. }) => {
-                id == before
-            }
-            _ => false,
-        }
-    }
 }
 
 impl AudioState {
@@ -140,8 +93,7 @@ impl AudioState {
         true
     }
 
-    /// Every device and stream, for a command that addresses one by id.
-    pub(crate) fn nodes_mut(&mut self) -> impl Iterator<Item = (NodeId, &mut Volume)> {
+    pub(crate) fn set_volume(&mut self, id: NodeId, volume: Volume) -> bool {
         let devices = self
             .outputs
             .iter_mut()
@@ -152,7 +104,25 @@ impl AudioState {
             .iter_mut()
             .chain(self.recording.iter_mut())
             .map(|s| (s.id, &mut s.volume));
-        devices.chain(streams)
+        devices
+            .chain(streams)
+            .find(|(node, _)| *node == id)
+            .is_some_and(|(_, held)| std::mem::replace(held, volume) != volume)
+    }
+
+    /// The device with this `node.name`, and which list it is in.
+    pub(crate) fn device_named(&self, name: &str) -> Option<(&Device, Role)> {
+        self.devices().find(|(device, _)| device.name == name)
+    }
+
+    /// The device with this id, and which list it is in.
+    pub(crate) fn device(&self, id: NodeId) -> Option<(&Device, Role)> {
+        self.devices().find(|(device, _)| device.id == id)
+    }
+
+    pub(crate) fn devices(&self) -> impl Iterator<Item = (&Device, Role)> {
+        let outputs = self.outputs.iter().map(|device| (device, Role::Output));
+        outputs.chain(self.inputs.iter().map(|device| (device, Role::Input)))
     }
 
     /// Apply a node's full property set, and for a stream whether it is
@@ -160,7 +130,7 @@ impl AudioState {
     pub(crate) fn describe(
         &mut self,
         id: NodeId,
-        properties: Option<&pipewire_native::properties::Properties>,
+        properties: Option<&Properties>,
         active: bool,
     ) -> bool {
         let outputs = self.outputs.len();
@@ -221,9 +191,17 @@ impl AudioState {
             + self.cameras.len()
     }
 
-    pub(crate) fn unavailable(reason: impl Into<Arc<str>>) -> Self {
+    /// The state of a new connection, before the registry announces anything.
+    pub(crate) fn connected() -> Self {
         Self {
-            availability: Availability::Unavailable(reason.into()),
+            availability: Availability::Ready,
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn unavailable(reason: impl ToString) -> Self {
+        Self {
+            availability: Availability::Unavailable(reason.to_string().into()),
             ..Default::default()
         }
     }
@@ -231,23 +209,64 @@ impl AudioState {
 
 #[cfg(test)]
 mod tests {
-    use super::AudioCommand::*;
+    use super::*;
 
-    #[test]
-    fn a_level_supersedes_the_level_before_it_for_the_same_target() {
-        assert!(SetOutputVolume(0.5).supersedes(&SetOutputVolume(0.4)));
-        assert!(SetInputVolume(0.5).supersedes(&SetInputVolume(0.4)));
-        assert!(
-            SetNodeVolume { id: 7, level: 0.5 }.supersedes(&SetNodeVolume { id: 7, level: 0.4 })
-        );
+    fn device(id: NodeId, name: &str, priority: i32) -> Device {
+        let mut properties = Properties::new();
+        properties.set("node.name", name.into());
+        properties.set("priority.session", priority.to_string());
+        Device::from_props(id, &properties, Role::Output)
+    }
+
+    fn two_outputs() -> AudioState {
+        let mut state = AudioState {
+            outputs: vec![device(1, "hdmi", 10), device(2, "speakers", 20)],
+            ..AudioState::default()
+        };
+        state.resolve();
+        state
     }
 
     #[test]
-    fn other_targets_and_kinds_are_kept() {
-        assert!(!SetOutputVolume(0.5).supersedes(&SetInputVolume(0.4)));
-        assert!(!SetOutputVolume(0.5).supersedes(&SetOutputMuted(true)));
-        assert!(
-            !SetNodeVolume { id: 7, level: 0.5 }.supersedes(&SetNodeVolume { id: 8, level: 0.4 })
-        );
+    fn a_default_that_is_unplugged_leaves_none_until_the_next_one() {
+        let mut state = two_outputs();
+        assert!(state.set_default(Role::Output, Some("hdmi".into())));
+        assert_eq!(state.outputs[0].name, "hdmi", "the default leads");
+
+        assert!(state.remove(1));
+        assert_eq!(state.default_output(), None);
+        assert_eq!(state.output_volume(), Volume::default());
+
+        assert!(state.set_default(Role::Output, Some("speakers".into())));
+        assert_eq!(state.default_output().map(|device| device.id), Some(2));
+        assert!(!state.set_default(Role::Output, Some("speakers".into())));
+    }
+
+    #[test]
+    fn a_volume_reaches_only_the_node_it_names() {
+        let mut state = two_outputs();
+        let volume = Volume {
+            level: 0.4,
+            muted: true,
+        };
+        assert!(state.set_volume(2, volume));
+        assert!(!state.set_volume(2, volume), "nothing changed");
+        assert!(!state.set_volume(3, volume), "no such node");
+        assert_eq!(state.volume(2), Some(volume));
+        assert_eq!(state.volume(1), Some(Volume::default()));
+    }
+
+    #[test]
+    fn a_device_is_found_by_name_with_its_side() {
+        let mut state = two_outputs();
+        state.inputs.push(device(5, "yeti", 0));
+        let found = |name| {
+            state
+                .device_named(name)
+                .map(|(device, role)| (device.id, role))
+        };
+        assert_eq!(found("hdmi"), Some((1, Role::Output)));
+        assert_eq!(found("yeti"), Some((5, Role::Input)));
+        assert_eq!(found("gone"), None);
     }
 }

@@ -1,10 +1,6 @@
-//! Reading and writing a node's `Props` param.
-//!
-//! Volume goes through the node's own mixer rather than the card's hardware
-//! route: it is a flat pod, it is what `wpctl` writes so behaviour does not
-//! change under the bar, and it is the only stage that works uniformly for
-//! Bluetooth sinks, HDMI and per-application streams — which a route cannot
-//! touch at all.
+//! Reading and writing a node's `Props` param: the volume stage of Bluetooth
+//! devices and application streams, which have no card route, and the place
+//! where every node reports its volume.
 
 use pipewire_native::proxy::node::Node;
 use pipewire_native_spa::{
@@ -17,7 +13,7 @@ use pipewire_native_spa::{
     },
 };
 
-use crate::audio::device::Volume;
+use crate::device::Volume;
 
 /// What one `Props` param said. Both fields are optional because the server
 /// sends whichever subset changed.
@@ -48,6 +44,20 @@ impl PropsUpdate {
             gain: None,
             muted: Some(muted),
         }
+    }
+
+    pub fn write(self, mut builder: ObjectBuilder<'_>) -> ObjectBuilder<'_> {
+        if let Some(gain) = self.gain {
+            builder = builder.push_property(
+                Prop::ChannelVolumes,
+                PropertyFlags::empty(),
+                vec![gain; CHANNELS],
+            );
+        }
+        if let Some(muted) = self.muted {
+            builder = builder.push_property(Prop::Mute, PropertyFlags::empty(), muted);
+        }
+        builder
     }
 
     pub fn apply(self, volume: &mut Volume) -> bool {
@@ -104,31 +114,14 @@ pub fn decode(pod: &RawPodOwned) -> PropsUpdate {
 /// How many channels to write. The server takes however many it is given and
 /// spreads the last value across the rest, so two covers mono and stereo and
 /// anything wider keeps its own balance.
-pub(super) const CHANNELS: usize = 2;
+const CHANNELS: usize = 2;
 
-pub fn set_volume(node: &Node, gain: f32) -> std::io::Result<()> {
+pub fn set(node: &Node, change: PropsUpdate) -> std::io::Result<()> {
     node.set_param(
         ParamType::Props,
         object_type(),
         0,
-        Box::new(move |builder: ObjectBuilder<'_>| {
-            builder.push_property(
-                Prop::ChannelVolumes,
-                PropertyFlags::empty(),
-                vec![gain; CHANNELS],
-            )
-        }),
-    )
-}
-
-pub fn set_muted(node: &Node, muted: bool) -> std::io::Result<()> {
-    node.set_param(
-        ParamType::Props,
-        object_type(),
-        0,
-        Box::new(move |builder: ObjectBuilder<'_>| {
-            builder.push_property(Prop::Mute, PropertyFlags::empty(), muted)
-        }),
+        Box::new(move |builder: ObjectBuilder<'_>| change.write(builder)),
     )
 }
 

@@ -1,11 +1,11 @@
-//! The input side of [`super::AudioState`].
+//! The input side of [`crate::AudioState`].
 //!
 //! There is no level meter: pipewire-native 0.1.4 has no stream API, so audio
-//! buffers cannot be received at all. What the bar can answer — and what
-//! people actually ask of it — is which applications are holding the
+//! buffers cannot be received at all. What a mixer can answer — and what
+//! people actually ask of one — is which applications are holding the
 //! microphone, which the registry reports for free.
 
-use crate::audio::{AudioState, Device, Volume};
+use crate::{AudioState, Device, Volume};
 
 impl AudioState {
     pub fn default_input(&self) -> Option<&Device> {

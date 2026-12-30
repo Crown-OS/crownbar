@@ -70,7 +70,7 @@ impl LiveSource for PluginSource {
                 signal = feed.next() => match signal {
                     Some(Signal::Steer(Steer::Event(id, revision, event))) => {
                         if let Some(command) = event_for(&shown, &id, revision, event) {
-                            let _ = tap.commands.send(command);
+                            tap.send(command);
                         }
                     }
                     Some(Signal::Steer(_)) => {}

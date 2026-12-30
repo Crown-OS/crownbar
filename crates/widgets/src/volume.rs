@@ -284,7 +284,7 @@ fn device_rows(
 /// The battery percentage of the connected Bluetooth device behind an audio device, the same
 /// value that the Bluetooth panel shows.
 fn bluetooth_battery(device: &Device, bluetooth: &BluetoothState) -> Option<u8> {
-    let paired = bluetooth.device(device.bluetooth_address?)?;
+    let paired = bluetooth.device(device.bluetooth_address?.into())?;
     paired.connected.then_some(paired.battery).flatten()
 }
 
@@ -385,7 +385,9 @@ mod tests {
         assert_eq!(chosen, [("OnePlus 11 5G", true), ("Pixel 8", false)]);
     }
 
-    fn audio_device(address: Option<&str>) -> Device {
+    const EARBUDS: [u8; 6] = [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff];
+
+    fn audio_device(address: Option<[u8; 6]>) -> Device {
         Device {
             id: 7,
             name: "bluez_output.aa.bb".into(),
@@ -396,14 +398,14 @@ mod tests {
             card: None,
             card_port: None,
             priority: 0,
-            bluetooth_address: address.map(|address| address.parse().unwrap()),
+            bluetooth_address: address,
         }
     }
 
     fn paired_battery(connected: bool, battery: Option<u8>) -> BluetoothState {
         BluetoothState {
             paired: vec![crownbar_integrations::bluetooth::BtDevice {
-                address: "AA:BB:CC:DD:EE:FF".parse().unwrap(),
+                address: EARBUDS.into(),
                 name: "Earbuds".into(),
                 kind: crownbar_integrations::bluetooth::DeviceKind::Headset,
                 paired: true,
@@ -420,7 +422,7 @@ mod tests {
     fn a_connected_bluetooth_device_shows_its_battery() {
         let mut widget = VolumeWidget::new();
         let mut audio = AudioState::default();
-        audio.outputs = vec![audio_device(Some("AA:BB:CC:DD:EE:FF"))];
+        audio.outputs = vec![audio_device(Some(EARBUDS))];
         widget.audio.replace(Arc::new(audio));
         widget
             .bluetooth
@@ -436,7 +438,7 @@ mod tests {
     fn a_disconnected_device_and_a_missing_report_hide_the_battery() {
         let mut widget = VolumeWidget::new();
         let mut audio = AudioState::default();
-        audio.outputs = vec![audio_device(Some("AA:BB:CC:DD:EE:FF"))];
+        audio.outputs = vec![audio_device(Some(EARBUDS))];
         widget.audio.replace(Arc::new(audio));
         widget
             .bluetooth
