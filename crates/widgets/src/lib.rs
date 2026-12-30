@@ -24,6 +24,7 @@ pub use live::IslandFace;
 pub use popup::{AfterAction, PanelMaterial, PopupAction, PopupSpec};
 pub use remote::Surface;
 
+use animation::FrameStep;
 use crownbar_integrations::{
     Services,
     live::{Accent, Glyph},
@@ -331,10 +332,10 @@ pub trait BarWidget {
         false
     }
 
-    /// Step any internal animation springs by `dt` seconds. Return `true` if
-    /// any spring is still in flight (more frames needed).
-    fn tick_animation(&mut self, dt: f32) -> bool {
-        let _ = dt;
+    /// Step any internal animation springs by `frame`. Return `true` if any
+    /// spring is still in flight (more frames needed).
+    fn tick_animation(&mut self, frame: FrameStep) -> bool {
+        let _ = frame;
         false
     }
 }
@@ -414,12 +415,12 @@ impl WidgetRegistry {
 
     /// Step the springs of the widgets in `active`; returns the ones still in
     /// flight.
-    pub fn step_animations(&mut self, active: WidgetMask, dt: f32) -> WidgetMask {
+    pub fn step_animations(&mut self, active: WidgetMask, frame: FrameStep) -> WidgetMask {
         mask(
             self.widgets
                 .iter_mut()
                 .enumerate()
-                .map(|(index, widget)| active & bit(index) != 0 && widget.tick_animation(dt)),
+                .map(|(index, widget)| active & bit(index) != 0 && widget.tick_animation(frame)),
         )
     }
 

@@ -6,7 +6,7 @@
 
 use crate::{
     AfterAction, BarWidget, Icon, PopupAction, PopupSpec, Rune,
-    animation::Spring,
+    animation::{FrameStep, Spring},
     popup::{Header, Item, PanelBuilder, Row},
     snapshot::Snapshot,
 };
@@ -217,11 +217,11 @@ impl BarWidget for BluetoothWidget {
         self.bluetooth.panel_stale()
     }
 
-    fn tick_animation(&mut self, dt: f32) -> bool {
+    fn tick_animation(&mut self, frame: FrameStep) -> bool {
         if self.on.at_rest() {
             return false;
         }
-        self.on.step(dt);
+        self.on.step(frame.spring_secs());
         !self.on.at_rest()
     }
 }

@@ -4,15 +4,19 @@
 //!
 //! Each animated value carries its own position + velocity, a target, and the
 //! [`SpringProfile`] that decides how it gets there. Step the value with
-//! [`Spring::step`] when the frame ticks; check [`Spring::at_rest`] to know
+//! [`Spring::step`] when the frame ticks, by the [`FrameStep`] that the user's
+//! motion policy makes of it; check [`Spring::at_rest`] to know
 //! when to stop requesting frames.
 //!
 //! The same profiles drive the transitions crownui runs on its render thread
 //! (a pill's hover wash, rows cross-fading), through [`SpringProfile::curve`].
 
+mod frame_step;
+
 use std::time::Duration;
 
 use crownui::ext::Animation;
+pub use frame_step::FrameStep;
 
 /// Settle thresholds.
 const EPSILON_POS: f32 = 0.0005;

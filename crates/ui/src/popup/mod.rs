@@ -22,7 +22,7 @@ use crate::{
     frames::animate, icons::ICON_BOX, state::Bar, theme::PILL_PAD_X, util::signal::set_if_changed,
 };
 use crownbar_integrations::notifications::Panel;
-use crownbar_widgets::{AfterAction, PopupAction, bit};
+use crownbar_widgets::{AfterAction, PopupAction, animation::FrameStep, bit};
 use motion::{Opening, PanelMotion};
 
 /// Every panel is this wide, whatever rows it holds.
@@ -268,7 +268,7 @@ pub fn poll(cx: &mut Cx, bar: Bar) {
 }
 
 /// One frame of the panel. Returns whether it still owes another.
-pub fn step(cx: &mut Cx, bar: Bar, dt: f32) -> bool {
+pub fn step(cx: &mut Cx, bar: Bar, step: FrameStep) -> bool {
     let popup = bar.popup;
     if !popup.present.with_untracked(cx, |present| *present) {
         return false;
@@ -315,7 +315,7 @@ pub fn step(cx: &mut Cx, bar: Bar, dt: f32) -> bool {
     let target = target_bounds(anchor_x, top, height, f64::from(surface.width));
     let (moving, frame, gone) = popup.motion.update(cx, |motion| {
         motion.aim(pill, target);
-        let moving = motion.step(dt);
+        let moving = motion.step(step.spring_secs());
         (moving, motion.frame(opening), motion.invisible())
     });
     set_if_changed(cx, popup.frame, frame);

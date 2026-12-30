@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use crate::{
     AfterAction, BarWidget, Icon, PopupAction, PopupSpec, Rune, WifiState,
-    animation::Spring,
+    animation::{FrameStep, Spring},
     phone,
     popup::{Header, Item, PanelBuilder, Row},
     snapshot::Snapshot,
@@ -156,14 +156,16 @@ impl WifiWidget {
             | self.wired.set_target(wired)
     }
 
-    fn step_pose(&mut self, dt: f32) -> bool {
-        if self.searching.position > SWEEP_VISIBLE || self.searching.target > 0.0 {
-            self.phase = (self.phase + dt / SWEEP_SECS).fract();
+    fn step_pose(&mut self, frame: FrameStep) -> bool {
+        let mut moving = self.searching.target > 0.0 && frame.allows_motion();
+        if !frame.allows_motion() {
+            self.phase = 0.0;
+        } else if self.searching.position > SWEEP_VISIBLE || moving {
+            self.phase = (self.phase + frame.elapsed_secs() / SWEEP_SECS).fract();
         }
-        let mut moving = self.searching.target > 0.0;
         for spring in self.springs() {
             if !spring.at_rest() {
-                spring.step(dt);
+                spring.step(frame.spring_secs());
             }
             moving |= !spring.at_rest();
         }
@@ -426,16 +428,22 @@ impl BarWidget for WifiWidget {
         self.network.panel_stale() || self.phones.panel_stale()
     }
 
-    fn tick_animation(&mut self, dt: f32) -> bool {
-        let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
-        let burst_left = self.idle_burst_secs;
-        self.idle_burst_secs = (burst_left - dt).max(0.0);
-        if burst_left > 0.0 && dt >= burst_left && !self.busy() {
-            self.step_pose(burst_left);
+    fn tick_animation(&mut self, frame: FrameStep) -> bool {
+        let elapsed = frame.elapsed_secs();
+        // The burst only sweeps, so without motion it has nothing to show.
+        let burst_left = if frame.allows_motion() {
+            self.idle_burst_secs
+        } else {
+            self.idle_burst_secs.min(elapsed)
+        };
+        let burst_ends = self.idle_burst_secs > 0.0 && elapsed >= burst_left;
+        self.idle_burst_secs = (burst_left - elapsed).max(0.0);
+        if burst_ends && !self.busy() {
+            self.step_pose(frame.lasting(burst_left));
             self.searching.set_target(0.0);
-            return self.step_pose(dt - burst_left);
+            return self.step_pose(frame.lasting(elapsed - burst_left));
         }
-        self.step_pose(dt)
+        self.step_pose(frame)
     }
 }
 
@@ -485,8 +493,13 @@ fn link_speed(mbps: u32) -> String {
 mod tests {
     use std::sync::Arc;
 
+    use crownui::prelude::MotionPolicy;
+
     use super::*;
     use crate::phone::fixture::*;
+
+    const FRAME: FrameStep = FrameStep::new(1.0 / 60.0, MotionPolicy::Standard);
+    const STILL: FrameStep = FrameStep::new(0.0, MotionPolicy::None);
 
     #[test]
     fn link_speeds_read_in_the_largest_whole_unit() {
@@ -523,7 +536,7 @@ mod tests {
 
     fn run(widget: &mut WifiWidget, secs: f32) {
         for _ in 0..(secs * 60.0) as usize {
-            widget.tick_animation(1.0 / 60.0);
+            widget.tick_animation(FRAME);
         }
     }
 
@@ -534,7 +547,7 @@ mod tests {
         run(&mut widget, 1.0);
         assert!(widget.searching.position > 0.9);
         run(&mut widget, IDLE_BURST_SECS + 2.0);
-        assert!(!widget.tick_animation(1.0 / 60.0));
+        assert!(!widget.tick_animation(FRAME));
         assert_eq!(widget.searching.position, 0.0);
     }
 
@@ -581,7 +594,7 @@ mod tests {
         for active in [scanning, connecting] {
             assert!(apply(&mut widget, active));
             run(&mut widget, IDLE_BURST_SECS + 2.0);
-            assert!(widget.tick_animation(1.0 / 60.0));
+            assert!(widget.tick_animation(FRAME));
             assert!(apply(&mut widget, radio_on()));
             run(&mut widget, 2.0);
             assert_eq!(widget.searching.position, 0.0);
@@ -589,10 +602,33 @@ mod tests {
     }
 
     #[test]
+    fn without_motion_a_disconnect_rests_at_once() {
+        let mut widget = WifiWidget::new();
+        apply(&mut widget, radio_on());
+        assert!(!widget.tick_animation(STILL));
+        assert_eq!(widget.searching.position, 0.0);
+        assert!(!apply(&mut widget, radio_on()));
+    }
+
+    #[test]
+    fn a_scan_stands_still_without_motion_and_sweeps_once_motion_is_back() {
+        let mut widget = WifiWidget::new();
+        let mut scanning = radio_on();
+        scanning.scanning = true;
+        apply(&mut widget, scanning);
+        run(&mut widget, 0.5);
+        assert!(widget.phase > 0.0);
+        assert!(!widget.tick_animation(STILL));
+        assert_eq!((widget.searching.position, widget.phase), (1.0, 0.0));
+        assert!(widget.tick_animation(FRAME));
+        assert!(widget.phase > 0.0);
+    }
+
+    #[test]
     fn a_long_gap_ends_the_burst_and_wraps_the_phase() {
         let mut widget = WifiWidget::new();
         apply(&mut widget, radio_on());
-        widget.tick_animation(3600.5);
+        widget.tick_animation(FRAME.lasting(3600.5));
         assert_eq!(widget.idle_burst_secs, 0.0);
         assert!((0.0..1.0).contains(&widget.phase));
         run(&mut widget, 2.0);
